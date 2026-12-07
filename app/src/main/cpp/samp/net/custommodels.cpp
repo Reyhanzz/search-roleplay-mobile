@@ -4,6 +4,9 @@
 #include "../game/game.h"
 #include "netgame.h"
 #include "../game/Streaming.h"
+#include "../game/Collision/ColModel.h"
+#include "../game/Collision/CollisionData.h"
+#include "../game/MemoryMgr.h"
 #include "../game/Models/ModelInfo.h"
 #include "../game/Models/PedModelInfo.h"
 #include "../game/Models/AtomicModelInfo.h"
@@ -17,11 +20,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <deque>
 #include <dlfcn.h>
 #include <mutex>
+#include <new>
 #include <strings.h>
 #include <sys/stat.h>
 #include <unordered_map>
@@ -51,7 +56,13 @@ constexpr uint32_t kRwIdStruct          = 0x0001;
 constexpr uint32_t kRwIdClump           = 0x0010;
 constexpr uint32_t kRwIdTextureNative   = 0x0015;
 constexpr uint32_t kRwIdTexDictionary   = 0x0016;
+constexpr uint32_t kRwIdColModel        = 0x0253F2FFu;
 constexpr uint32_t kRwIdNodeName        = 0x0253F2FEu;
+
+constexpr uint32_t kFourCcCol1          = 0x4C4C4F43u;
+constexpr uint32_t kFourCcCol2          = 0x324C4F43u;
+constexpr uint32_t kFourCcCol3          = 0x334C4F43u;
+constexpr uint32_t kFourCcCol4          = 0x344C4F43u;
 
 constexpr uint32_t kRwPlatformD3D8      = 8;
 constexpr uint32_t kRwPlatformD3D9      = 9;
@@ -156,6 +167,7 @@ int32_t s_nextScanSlot = kMaxDynamicSlot;
 std::unordered_map<FileKey, FileTask, FileKeyHash> s_files;
 std::deque<FileKey> s_downloadQueue;
 std::unordered_map<uint32_t, DecodedTxdCache> s_txdCache;
+std::unordered_map<uint32_t, CColModel*> s_colCache;
 
 int32_t  s_expectedBatchCount = 0;
 int32_t  s_receivedBatchCount = 0;
@@ -1336,6 +1348,401 @@ void SanitizeDffNodeNamesInPlace(std::vector<uint8_t>& dffBytes, uint32_t dffCrc
     }
 }
 
+int16_t ReadI16LE(const uint8_t* p)
+{
+    return static_cast<int16_t>(ReadU16LE(p));
+}
+
+float ReadF32LE(const uint8_t* p)
+{
+    uint32_t bits = ReadU32LE(p);
+    float f = 0.0f;
+    memcpy(&f, &bits, sizeof(float));
+    return f;
+}
+
+void DestroyCachedColModel(CColModel* col)
+{
+    if (!col) return;
+    col->RemoveCollisionVolumes();
+    col->~CColModel();
+    CMemoryMgr::Free(col);
+}
+
+bool FindEmbeddedColChunk(const uint8_t* data, size_t len, int depth, const uint8_t*& outPayload, size_t& outLen)
+{
+    size_t pos = 0;
+    while (pos + 12u <= len)
+    {
+        uint32_t id = ReadU32LE(data + pos + 0);
+        uint32_t sz = ReadU32LE(data + pos + 4);
+        if (sz > len - pos - 12u)
+            break;
+
+        const uint8_t* body = data + pos + 12u;
+        if (id == kRwIdColModel && sz >= 72u)
+        {
+            uint32_t fourcc = ReadU32LE(body);
+            if (fourcc == kFourCcCol1 || fourcc == kFourCcCol2 ||
+                fourcc == kFourCcCol3 || fourcc == kFourCcCol4)
+            {
+                outPayload = body;
+                outLen = sz;
+                return true;
+            }
+        }
+        else if (depth < 16 && IsRwContainerChunk(id) && sz >= 12u && CanTileRwChunks(body, sz))
+        {
+            if (FindEmbeddedColChunk(body, sz, depth + 1, outPayload, outLen))
+                return true;
+        }
+
+        pos += 12u + sz;
+    }
+    return false;
+}
+
+CColModel* ParseEmbeddedColChunk(const uint8_t* colData, size_t colLen, uint32_t dffCrc)
+{
+    if (!colData || colLen < 72u) return nullptr;
+
+    const uint32_t fourcc = ReadU32LE(colData + 0);
+    if (fourcc != kFourCcCol1 && fourcc != kFourCcCol2 &&
+        fourcc != kFourCcCol3 && fourcc != kFourCcCol4)
+    {
+        return nullptr;
+    }
+
+    const uint32_t declaredSize = ReadU32LE(colData + 4);
+    size_t effectiveLen = colLen;
+    if (declaredSize >= 64u && static_cast<size_t>(declaredSize) + 8u <= colLen)
+    {
+        effectiveLen = static_cast<size_t>(declaredSize) + 8u;
+    }
+
+    void* colMem = CMemoryMgr::Malloc(sizeof(CColModel));
+    if (!colMem) return nullptr;
+    memset(colMem, 0, sizeof(CColModel));
+    CColModel* col = new (colMem) CColModel();
+    CCollisionData* cd = new CCollisionData();
+    memset(cd, 0, sizeof(CCollisionData));
+    col->m_pColData = cd;
+    col->m_bIsSingleColDataAlloc = false;
+    col->m_bIsActive = true;
+    col->m_nColSlot = 0;
+
+    auto allocZeroed = [](size_t bytes) -> void* {
+        void* p = CMemoryMgr::Malloc(static_cast<unsigned int>(bytes));
+        if (p) memset(p, 0, bytes);
+        return p;
+    };
+
+    uint32_t numVertsLoaded = 0;
+    char colVerChar = '1';
+
+    if (fourcc == kFourCcCol1)
+    {
+        colVerChar = '1';
+        col->m_boundSphere.m_fRadius  = ReadF32LE(colData + 32);
+        col->m_boundSphere.m_vecCenter = { ReadF32LE(colData + 36), ReadF32LE(colData + 40), ReadF32LE(colData + 44) };
+        col->m_boundBox.m_vecMin       = { ReadF32LE(colData + 48), ReadF32LE(colData + 52), ReadF32LE(colData + 56) };
+        col->m_boundBox.m_vecMax       = { ReadF32LE(colData + 60), ReadF32LE(colData + 64), ReadF32LE(colData + 68) };
+
+        size_t off = 72u;
+        auto readU32 = [&](uint32_t& out) -> bool {
+            if (off + 4u > effectiveLen) return false;
+            out = ReadU32LE(colData + off);
+            off += 4u;
+            return true;
+        };
+
+        uint32_t numSpheres = 0, numUnknown = 0, numBoxes = 0, numVerts = 0, numTris = 0;
+        if (!readU32(numSpheres) || numSpheres > 65535u || off + static_cast<size_t>(numSpheres) * 20u > effectiveLen)
+        {
+            DestroyCachedColModel(col);
+            return nullptr;
+        }
+        if (numSpheres > 0)
+        {
+            cd->m_pSpheres = static_cast<CColSphere*>(allocZeroed(numSpheres * sizeof(CColSphere)));
+            if (!cd->m_pSpheres) { DestroyCachedColModel(col); return nullptr; }
+            cd->m_nNumSpheres = static_cast<uint16>(numSpheres);
+            for (uint32_t i = 0; i < numSpheres; ++i)
+            {
+                const uint8_t* sp = colData + off + static_cast<size_t>(i) * 20u;
+                cd->m_pSpheres[i].m_fRadius            = ReadF32LE(sp + 0);
+                cd->m_pSpheres[i].m_vecCenter          = { ReadF32LE(sp + 4), ReadF32LE(sp + 8), ReadF32LE(sp + 12) };
+                cd->m_pSpheres[i].m_Surface.m_nMaterial = static_cast<eSurfaceType>(sp[16]);
+                cd->m_pSpheres[i].m_Surface.m_nPiece    = sp[17];
+                cd->m_pSpheres[i].m_Surface.m_nLighting = tColLighting(sp[18]);
+                cd->m_pSpheres[i].m_Surface.m_nLight    = sp[19];
+            }
+            off += static_cast<size_t>(numSpheres) * 20u;
+        }
+
+        if (!readU32(numUnknown) || numUnknown != 0u)
+        {
+            DestroyCachedColModel(col);
+            return nullptr;
+        }
+
+        if (!readU32(numBoxes) || numBoxes > 65535u || off + static_cast<size_t>(numBoxes) * 28u > effectiveLen)
+        {
+            DestroyCachedColModel(col);
+            return nullptr;
+        }
+        if (numBoxes > 0)
+        {
+            cd->m_pBoxes = static_cast<CColBox*>(allocZeroed(numBoxes * sizeof(CColBox)));
+            if (!cd->m_pBoxes) { DestroyCachedColModel(col); return nullptr; }
+            cd->m_nNumBoxes = static_cast<uint16>(numBoxes);
+            for (uint32_t i = 0; i < numBoxes; ++i)
+            {
+                const uint8_t* bp = colData + off + static_cast<size_t>(i) * 28u;
+                cd->m_pBoxes[i].m_vecMin             = { ReadF32LE(bp + 0), ReadF32LE(bp + 4), ReadF32LE(bp + 8) };
+                cd->m_pBoxes[i].m_vecMax             = { ReadF32LE(bp + 12), ReadF32LE(bp + 16), ReadF32LE(bp + 20) };
+                cd->m_pBoxes[i].m_Surface.m_nMaterial = static_cast<eSurfaceType>(bp[24]);
+                cd->m_pBoxes[i].m_Surface.m_nPiece    = bp[25];
+                cd->m_pBoxes[i].m_Surface.m_nLighting = tColLighting(bp[26]);
+                cd->m_pBoxes[i].m_Surface.m_nLight    = bp[27];
+            }
+            off += static_cast<size_t>(numBoxes) * 28u;
+        }
+
+        if (!readU32(numVerts) || numVerts > 65535u || off + static_cast<size_t>(numVerts) * 12u > effectiveLen)
+        {
+            DestroyCachedColModel(col);
+            return nullptr;
+        }
+        const size_t vertsOff = off;
+        off += static_cast<size_t>(numVerts) * 12u;
+
+        if (!readU32(numTris) || numTris > 65535u || off + static_cast<size_t>(numTris) * 16u > effectiveLen)
+        {
+            DestroyCachedColModel(col);
+            return nullptr;
+        }
+        if (numTris > 0 && numVerts > 0)
+        {
+            cd->m_pVertices = static_cast<CollisionVector*>(allocZeroed(numVerts * sizeof(CollisionVector)));
+            cd->m_pTriangles = static_cast<CColTriangle*>(allocZeroed(numTris * sizeof(CColTriangle)));
+            if (!cd->m_pVertices || !cd->m_pTriangles) { DestroyCachedColModel(col); return nullptr; }
+            for (uint32_t i = 0; i < numVerts; ++i)
+            {
+                const uint8_t* vp = colData + vertsOff + static_cast<size_t>(i) * 12u;
+                cd->m_pVertices[i] = { ReadF32LE(vp + 0), ReadF32LE(vp + 4), ReadF32LE(vp + 8) };
+            }
+            numVertsLoaded = numVerts;
+
+            cd->m_nNumTriangles = static_cast<uint16>(numTris);
+            for (uint32_t i = 0; i < numTris; ++i)
+            {
+                const uint8_t* tp = colData + off + static_cast<size_t>(i) * 16u;
+                uint32_t a = ReadU32LE(tp + 0);
+                uint32_t b = ReadU32LE(tp + 4);
+                uint32_t c = ReadU32LE(tp + 8);
+                if (a >= numVerts || b >= numVerts || c >= numVerts)
+                {
+                    a = 0; b = 0; c = 0;
+                }
+                cd->m_pTriangles[i].vA          = static_cast<int32>(a);
+                cd->m_pTriangles[i].vB          = static_cast<int32>(b);
+                cd->m_pTriangles[i].vC          = static_cast<int32>(c);
+                cd->m_pTriangles[i].m_nMaterial = static_cast<eSurfaceType>(tp[12]);
+                cd->m_pTriangles[i].m_nLight    = tColLighting(tp[15]);
+            }
+        }
+    }
+    else
+    {
+        colVerChar = (fourcc == kFourCcCol2) ? '2' : ((fourcc == kFourCcCol3) ? '3' : '4');
+        if (effectiveLen < 108u)
+        {
+            DestroyCachedColModel(col);
+            return nullptr;
+        }
+
+        col->m_boundBox.m_vecMin       = { ReadF32LE(colData + 32), ReadF32LE(colData + 36), ReadF32LE(colData + 40) };
+        col->m_boundBox.m_vecMax       = { ReadF32LE(colData + 44), ReadF32LE(colData + 48), ReadF32LE(colData + 52) };
+        col->m_boundSphere.m_vecCenter = { ReadF32LE(colData + 56), ReadF32LE(colData + 60), ReadF32LE(colData + 64) };
+        col->m_boundSphere.m_fRadius   = ReadF32LE(colData + 68);
+
+        const uint16_t numSpheres = ReadU16LE(colData + 72);
+        const uint16_t numBoxes   = ReadU16LE(colData + 74);
+        const uint16_t numTris    = ReadU16LE(colData + 76);
+        const uint32_t offSpheres = ReadU32LE(colData + 84);
+        const uint32_t offBoxes   = ReadU32LE(colData + 88);
+        const uint32_t offVerts   = ReadU32LE(colData + 96);
+        const uint32_t offTris    = ReadU32LE(colData + 100);
+
+        if (numSpheres > 0)
+        {
+            const size_t base = 4u + static_cast<size_t>(offSpheres);
+            if (base + static_cast<size_t>(numSpheres) * 20u <= effectiveLen)
+            {
+                cd->m_pSpheres = static_cast<CColSphere*>(allocZeroed(numSpheres * sizeof(CColSphere)));
+                if (!cd->m_pSpheres) { DestroyCachedColModel(col); return nullptr; }
+                cd->m_nNumSpheres = numSpheres;
+                for (uint16_t i = 0; i < numSpheres; ++i)
+                {
+                    const uint8_t* sp = colData + base + static_cast<size_t>(i) * 20u;
+                    cd->m_pSpheres[i].m_vecCenter           = { ReadF32LE(sp + 0), ReadF32LE(sp + 4), ReadF32LE(sp + 8) };
+                    cd->m_pSpheres[i].m_fRadius             = ReadF32LE(sp + 12);
+                    cd->m_pSpheres[i].m_Surface.m_nMaterial = static_cast<eSurfaceType>(sp[16]);
+                    cd->m_pSpheres[i].m_Surface.m_nPiece    = sp[17];
+                    cd->m_pSpheres[i].m_Surface.m_nLighting = tColLighting(sp[18]);
+                    cd->m_pSpheres[i].m_Surface.m_nLight    = sp[19];
+                }
+            }
+        }
+
+        if (numBoxes > 0)
+        {
+            const size_t base = 4u + static_cast<size_t>(offBoxes);
+            if (base + static_cast<size_t>(numBoxes) * 28u <= effectiveLen)
+            {
+                cd->m_pBoxes = static_cast<CColBox*>(allocZeroed(numBoxes * sizeof(CColBox)));
+                if (!cd->m_pBoxes) { DestroyCachedColModel(col); return nullptr; }
+                cd->m_nNumBoxes = numBoxes;
+                for (uint16_t i = 0; i < numBoxes; ++i)
+                {
+                    const uint8_t* bp = colData + base + static_cast<size_t>(i) * 28u;
+                    cd->m_pBoxes[i].m_vecMin              = { ReadF32LE(bp + 0), ReadF32LE(bp + 4), ReadF32LE(bp + 8) };
+                    cd->m_pBoxes[i].m_vecMax              = { ReadF32LE(bp + 12), ReadF32LE(bp + 16), ReadF32LE(bp + 20) };
+                    cd->m_pBoxes[i].m_Surface.m_nMaterial = static_cast<eSurfaceType>(bp[24]);
+                    cd->m_pBoxes[i].m_Surface.m_nPiece    = bp[25];
+                    cd->m_pBoxes[i].m_Surface.m_nLighting = tColLighting(bp[26]);
+                    cd->m_pBoxes[i].m_Surface.m_nLight    = bp[27];
+                }
+            }
+        }
+
+        if (numTris > 0)
+        {
+            const size_t trisBase = 4u + static_cast<size_t>(offTris);
+            const size_t vertsBase = 4u + static_cast<size_t>(offVerts);
+            if (trisBase + static_cast<size_t>(numTris) * 8u <= effectiveLen && vertsBase < effectiveLen)
+            {
+                uint32_t maxVertIdx = 0;
+                for (uint16_t i = 0; i < numTris; ++i)
+                {
+                    const uint8_t* tp = colData + trisBase + static_cast<size_t>(i) * 8u;
+                    uint16_t a = ReadU16LE(tp + 0);
+                    uint16_t b = ReadU16LE(tp + 2);
+                    uint16_t c = ReadU16LE(tp + 4);
+                    if (a > maxVertIdx) maxVertIdx = a;
+                    if (b > maxVertIdx) maxVertIdx = b;
+                    if (c > maxVertIdx) maxVertIdx = c;
+                }
+                const uint32_t numVerts = maxVertIdx + 1u;
+                if (vertsBase + static_cast<size_t>(numVerts) * 6u <= effectiveLen)
+                {
+                    cd->m_pVertices = static_cast<CollisionVector*>(allocZeroed(numVerts * sizeof(CollisionVector)));
+                    cd->m_pTriangles = static_cast<CColTriangle*>(allocZeroed(numTris * sizeof(CColTriangle)));
+                    if (!cd->m_pVertices || !cd->m_pTriangles) { DestroyCachedColModel(col); return nullptr; }
+                    for (uint32_t i = 0; i < numVerts; ++i)
+                    {
+                        const uint8_t* vp = colData + vertsBase + static_cast<size_t>(i) * 6u;
+                        cd->m_pVertices[i] = {
+                            static_cast<float>(ReadI16LE(vp + 0)) / 128.0f,
+                            static_cast<float>(ReadI16LE(vp + 2)) / 128.0f,
+                            static_cast<float>(ReadI16LE(vp + 4)) / 128.0f
+                        };
+                    }
+                    numVertsLoaded = numVerts;
+
+                    cd->m_nNumTriangles = numTris;
+                    for (uint16_t i = 0; i < numTris; ++i)
+                    {
+                        const uint8_t* tp = colData + trisBase + static_cast<size_t>(i) * 8u;
+                        cd->m_pTriangles[i].vA          = static_cast<int32>(ReadU16LE(tp + 0));
+                        cd->m_pTriangles[i].vB          = static_cast<int32>(ReadU16LE(tp + 2));
+                        cd->m_pTriangles[i].vC          = static_cast<int32>(ReadU16LE(tp + 4));
+                        cd->m_pTriangles[i].m_nMaterial = static_cast<eSurfaceType>(tp[6]);
+                        cd->m_pTriangles[i].m_nLight    = tColLighting(tp[7]);
+                    }
+                }
+            }
+        }
+    }
+
+    const bool hasVolumes = (cd->m_nNumSpheres > 0 || cd->m_nNumBoxes > 0 || cd->m_nNumTriangles > 0);
+    if (!hasVolumes)
+    {
+        DestroyCachedColModel(col);
+        return nullptr;
+    }
+
+    col->m_bHasCollisionVolumes = true;
+
+    // Repair degenerate bounds exported by some map tools so collision queries & frustum culling work.
+    if (col->m_boundSphere.m_fRadius <= 0.001f ||
+        col->m_boundBox.m_vecMin.x >= col->m_boundBox.m_vecMax.x ||
+        col->m_boundBox.m_vecMin.y >= col->m_boundBox.m_vecMax.y ||
+        col->m_boundBox.m_vecMin.z >= col->m_boundBox.m_vecMax.z)
+    {
+        bool initialized = false;
+        CVector bMin{ 0.0f, 0.0f, 0.0f };
+        CVector bMax{ 0.0f, 0.0f, 0.0f };
+        auto expandPt = [&](const CVector& pt) {
+            if (!initialized) { bMin = pt; bMax = pt; initialized = true; return; }
+            if (pt.x < bMin.x) bMin.x = pt.x;
+            if (pt.y < bMin.y) bMin.y = pt.y;
+            if (pt.z < bMin.z) bMin.z = pt.z;
+            if (pt.x > bMax.x) bMax.x = pt.x;
+            if (pt.y > bMax.y) bMax.y = pt.y;
+            if (pt.z > bMax.z) bMax.z = pt.z;
+        };
+        for (uint32_t i = 0; i < numVertsLoaded; ++i)
+            expandPt(cd->m_pVertices[i]);
+        for (uint16_t i = 0; i < cd->m_nNumBoxes; ++i)
+        {
+            expandPt(cd->m_pBoxes[i].m_vecMin);
+            expandPt(cd->m_pBoxes[i].m_vecMax);
+        }
+        for (uint16_t i = 0; i < cd->m_nNumSpheres; ++i)
+        {
+            const CVector& c = cd->m_pSpheres[i].m_vecCenter;
+            const float r = cd->m_pSpheres[i].m_fRadius;
+            expandPt({ c.x - r, c.y - r, c.z - r });
+            expandPt({ c.x + r, c.y + r, c.z + r });
+        }
+        if (initialized)
+        {
+            col->m_boundBox.m_vecMin = bMin;
+            col->m_boundBox.m_vecMax = bMax;
+            CVector center{ (bMin.x + bMax.x) * 0.5f, (bMin.y + bMax.y) * 0.5f, (bMin.z + bMax.z) * 0.5f };
+            float dx = bMax.x - center.x;
+            float dy = bMax.y - center.y;
+            float dz = bMax.z - center.z;
+            col->m_boundSphere.m_vecCenter = center;
+            col->m_boundSphere.m_fRadius = std::max(0.5f, std::sqrt(dx * dx + dy * dy + dz * dz));
+        }
+    }
+
+    FLog("0.3.DL: loaded embedded COL%c for dff=%08X (sph=%u, box=%u, tri=%u, verts=%u, radius=%.2f)",
+         colVerChar, dffCrc, cd->m_nNumSpheres, cd->m_nNumBoxes, cd->m_nNumTriangles, numVertsLoaded,
+         col->m_boundSphere.m_fRadius);
+    return col;
+}
+
+CColModel* GetOrLoadEmbeddedCol(uint32_t dffCrc, const uint8_t* dffData, size_t dffLen)
+{
+    auto it = s_colCache.find(dffCrc);
+    if (it != s_colCache.end())
+        return it->second;
+
+    const uint8_t* colPayload = nullptr;
+    size_t colLen = 0;
+    CColModel* parsed = nullptr;
+    if (FindEmbeddedColChunk(dffData, dffLen, 0, colPayload, colLen))
+    {
+        parsed = ParseEmbeddedColChunk(colPayload, colLen, dffCrc);
+    }
+    s_colCache.emplace(dffCrc, parsed);
+    return parsed;
+}
+
 CustomModelEntry* FindActiveModelEntry(int32_t serverId)
 {
     auto it = s_modelsByServerId.find(serverId);
@@ -1713,27 +2120,36 @@ bool LoadCustomModelIntoEngine(CustomModelEntry& entry)
         return false;
     }
 
-    // Borrow a non-owning collision model if the DFF has no embedded COL so CRenderer won't cull it.
+    // LoadAtomicFile skips embedded 0x0253F2FF collision chunks; load it before falling back.
     if (entry.type == CCustomModels::MODEL_TYPE_SIMPLE && mi->m_pColModel == nullptr)
     {
-        CColModel* fallbackCol = (baseMi && baseMi->m_pColModel) ? baseMi->m_pColModel : nullptr;
-        if (!fallbackCol)
+        CColModel* embeddedCol = GetOrLoadEmbeddedCol(entry.dffCrc, dffBytes.data(), dffBytes.size());
+        if (embeddedCol)
         {
-            static const int32_t kColFallbacks[] = { kFallbackObjectModel, 19379, 19300, 1337, 1225 };
-            for (int32_t colId : kColFallbacks)
+            mi->m_pColModel = embeddedCol;
+            mi->m_nFlags &= static_cast<uint16_t>(~((1u << 5) | (1u << 11)));
+        }
+        else
+        {
+            CColModel* fallbackCol = (baseMi && baseMi->m_pColModel) ? baseMi->m_pColModel : nullptr;
+            if (!fallbackCol)
             {
-                CBaseModelInfo* candidate = CModelInfo::GetModelInfo(colId);
-                if (candidate && candidate->m_pColModel)
+                static const int32_t kColFallbacks[] = { kFallbackObjectModel, 19379, 19300, 1337, 1225 };
+                for (int32_t colId : kColFallbacks)
                 {
-                    fallbackCol = candidate->m_pColModel;
-                    break;
+                    CBaseModelInfo* candidate = CModelInfo::GetModelInfo(colId);
+                    if (candidate && candidate->m_pColModel)
+                    {
+                        fallbackCol = candidate->m_pColModel;
+                        break;
+                    }
                 }
             }
-        }
-        if (fallbackCol)
-        {
-            mi->m_pColModel = fallbackCol;
-            mi->m_nFlags &= static_cast<uint16_t>(~((1u << 5) | (1u << 11)));
+            if (fallbackCol)
+            {
+                mi->m_pColModel = fallbackCol;
+                mi->m_nFlags &= static_cast<uint16_t>(~((1u << 5) | (1u << 11)));
+            }
         }
     }
 
@@ -2133,6 +2549,7 @@ void CCustomModels::Init(const char* szHostOrIp, int iPort)
 void CCustomModels::Reset()
 {
     // Release loaded RW objects safely and recycle slots for future reconnects/GMX
+    std::unordered_set<CColModel*> activeCols;
     for (auto& kv : s_modelsByServerId)
     {
         for (CustomModelEntry& entry : kv.second)
@@ -2144,16 +2561,38 @@ void CCustomModels::Reset()
                 {
                     mi->m_nFlags &= static_cast<uint16_t>(~((1u << 5) | (1u << 11)));
                     mi->DeleteRwObject();
+                    if (entry.type == MODEL_TYPE_SIMPLE)
+                        mi->m_pColModel = nullptr;
                     CStreamingInfo& info = CStreaming::GetInfo(entry.internalSlot);
                     info.m_nLoadState = LOADSTATE_NOT_LOADED;
                 }
+                else if (mi && mi->m_nRefCount > 0 && mi->m_pColModel)
+                {
+                    activeCols.insert(mi->m_pColModel);
+                }
                 if (mi && mi->m_nRefCount == 0 && !mi->m_pRwObject)
                 {
+                    if (entry.type == MODEL_TYPE_SIMPLE)
+                        mi->m_pColModel = nullptr;
                     auto& pool = (entry.type == MODEL_TYPE_CHAR) ? s_reusablePedSlots : s_reusableObjSlots;
                     if (std::find(pool.begin(), pool.end(), entry.internalSlot) == pool.end())
                         pool.push_back(entry.internalSlot);
                 }
             }
+        }
+    }
+
+    // Release cached embedded CColModels that are no longer referenced by any live slot
+    for (auto it = s_colCache.begin(); it != s_colCache.end(); )
+    {
+        if (it->second && activeCols.find(it->second) != activeCols.end())
+        {
+            ++it;
+        }
+        else
+        {
+            DestroyCachedColModel(it->second);
+            it = s_colCache.erase(it);
         }
     }
 

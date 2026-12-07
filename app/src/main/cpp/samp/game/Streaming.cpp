@@ -90,6 +90,9 @@ void CStreaming::RemoveTxdModel(int32 modelId) {
 }
 
 void CStreaming::RemoveModelIfNoRefs(int32 modelId) {
+    if (modelId < 0 || modelId >= RESOURCE_ID_TOTAL || CCustomModels::IsCustomSlot(modelId))
+        return;
+
     CStreamingInfo& streamingInfo = GetInfo(modelId);
     if(streamingInfo.IsLoaded() && !CModelInfo::GetModelInfo(modelId)->m_nRefCount) {
         RemoveModel(modelId);

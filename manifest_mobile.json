@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
   "apk": {
-    "version": "1.0.19",
-    "version_code": 119,
+    "version": "1.0.20",
+    "version_code": 120,
     "mandatory": true,
     "download_url": "https://github.com/Reyhanzz/search-roleplay-mobile/releases/latest/download/SearchRoleplayMobile.apk",
     "sha256": "",
     "changelog": [
-      "Added automatic 0.3.DL Model Cache validation & pre-download on PLAY NOW: checks cache_manifest.json (335 models) before entering the game and auto-syncs missing/updated models in launcher so no in-game download is needed",
-      "Added fallback support for 0x-prefixed cache filenames in native CCustomModels"
+      "Fixed 0.3.DL embedded DFF collision loading (0x0253F2FF COLL/COL2/COL3/COL4) so custom buildings and interiors such as City Hall and Char Select have full solid collision",
+      "Protected custom 0.3.DL model slots in CStreaming::RemoveModelIfNoRefs so streaming flags are not stripped after SetModelIndex or CreatePedSnapShot"
     ]
   },
   "remote_config": {
