@@ -19,13 +19,14 @@
     "android_data_url": "https://drive.google.com/file/d/1Ayv5SVww8AS_2PrG9popALZLexgXn9ZJ/view?usp=drive_link",
     "model_cache": {
       "enabled": true,
-      "version": "1",
+      "version": "2",
       "manifest_url": "https://raw.githubusercontent.com/Reyhanzz/search-roleplay-launcher/main/cache_manifest.json",
-      "zip_url": "https://github.com/Reyhanzz/search-roleplay-launcher/releases/download/cache-v1/SearchRP_ModelCache.zip",
-      "zip_sha256": "cdc7fdada9c703b8dcf697562ca9145091d7da7521ea8e2d85b6cbc79fb3da37",
-      "zip_size": 95001561,
-      "file_count": 335,
-      "total_bytes": 397902579
+      "fallback_manifest_url": "https://github.com/Reyhanzz/search-roleplay-launcher/releases/download/cache-v2/cache_manifest.json",
+      "zip_url": "https://github.com/Reyhanzz/search-roleplay-launcher/releases/download/cache-v2/SearchRP_ModelCache.zip",
+      "zip_sha256": "b896bf329913b254e427ddeb61b0a25d7d0d9d1d7211c3da0a01772cb5a672cd",
+      "zip_size": 95994697,
+      "file_count": 338,
+      "total_bytes": 391541311
     },
     "announcement": {
       "enabled": false,
