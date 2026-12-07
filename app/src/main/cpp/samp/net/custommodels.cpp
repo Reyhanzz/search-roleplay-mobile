@@ -1423,7 +1423,7 @@ CColModel* ParseEmbeddedColChunk(const uint8_t* colData, size_t colLen, uint32_t
     void* colMem = CMemoryMgr::Malloc(sizeof(CColModel));
     if (!colMem) return nullptr;
     memset(colMem, 0, sizeof(CColModel));
-    CColModel* col = new (colMem) CColModel();
+    CColModel* col = ::new (colMem) CColModel();
     CCollisionData* cd = new CCollisionData();
     memset(cd, 0, sizeof(CCollisionData));
     col->m_pColData = cd;
@@ -1443,10 +1443,10 @@ CColModel* ParseEmbeddedColChunk(const uint8_t* colData, size_t colLen, uint32_t
     if (fourcc == kFourCcCol1)
     {
         colVerChar = '1';
-        col->m_boundSphere.m_fRadius  = ReadF32LE(colData + 32);
-        col->m_boundSphere.m_vecCenter = { ReadF32LE(colData + 36), ReadF32LE(colData + 40), ReadF32LE(colData + 44) };
-        col->m_boundBox.m_vecMin       = { ReadF32LE(colData + 48), ReadF32LE(colData + 52), ReadF32LE(colData + 56) };
-        col->m_boundBox.m_vecMax       = { ReadF32LE(colData + 60), ReadF32LE(colData + 64), ReadF32LE(colData + 68) };
+        col->m_boundSphere.m_fRadius   = ReadF32LE(colData + 32);
+        col->m_boundSphere.m_vecCenter = CVector(ReadF32LE(colData + 36), ReadF32LE(colData + 40), ReadF32LE(colData + 44));
+        col->m_boundBox.m_vecMin       = CVector(ReadF32LE(colData + 48), ReadF32LE(colData + 52), ReadF32LE(colData + 56));
+        col->m_boundBox.m_vecMax       = CVector(ReadF32LE(colData + 60), ReadF32LE(colData + 64), ReadF32LE(colData + 68));
 
         size_t off = 72u;
         auto readU32 = [&](uint32_t& out) -> bool {
@@ -1470,8 +1470,8 @@ CColModel* ParseEmbeddedColChunk(const uint8_t* colData, size_t colLen, uint32_t
             for (uint32_t i = 0; i < numSpheres; ++i)
             {
                 const uint8_t* sp = colData + off + static_cast<size_t>(i) * 20u;
-                cd->m_pSpheres[i].m_fRadius            = ReadF32LE(sp + 0);
-                cd->m_pSpheres[i].m_vecCenter          = { ReadF32LE(sp + 4), ReadF32LE(sp + 8), ReadF32LE(sp + 12) };
+                cd->m_pSpheres[i].m_fRadius             = ReadF32LE(sp + 0);
+                cd->m_pSpheres[i].m_vecCenter           = CVector(ReadF32LE(sp + 4), ReadF32LE(sp + 8), ReadF32LE(sp + 12));
                 cd->m_pSpheres[i].m_Surface.m_nMaterial = static_cast<eSurfaceType>(sp[16]);
                 cd->m_pSpheres[i].m_Surface.m_nPiece    = sp[17];
                 cd->m_pSpheres[i].m_Surface.m_nLighting = tColLighting(sp[18]);
@@ -1499,8 +1499,8 @@ CColModel* ParseEmbeddedColChunk(const uint8_t* colData, size_t colLen, uint32_t
             for (uint32_t i = 0; i < numBoxes; ++i)
             {
                 const uint8_t* bp = colData + off + static_cast<size_t>(i) * 28u;
-                cd->m_pBoxes[i].m_vecMin             = { ReadF32LE(bp + 0), ReadF32LE(bp + 4), ReadF32LE(bp + 8) };
-                cd->m_pBoxes[i].m_vecMax             = { ReadF32LE(bp + 12), ReadF32LE(bp + 16), ReadF32LE(bp + 20) };
+                cd->m_pBoxes[i].m_vecMin              = CVector(ReadF32LE(bp + 0), ReadF32LE(bp + 4), ReadF32LE(bp + 8));
+                cd->m_pBoxes[i].m_vecMax              = CVector(ReadF32LE(bp + 12), ReadF32LE(bp + 16), ReadF32LE(bp + 20));
                 cd->m_pBoxes[i].m_Surface.m_nMaterial = static_cast<eSurfaceType>(bp[24]);
                 cd->m_pBoxes[i].m_Surface.m_nPiece    = bp[25];
                 cd->m_pBoxes[i].m_Surface.m_nLighting = tColLighting(bp[26]);
@@ -1530,7 +1530,7 @@ CColModel* ParseEmbeddedColChunk(const uint8_t* colData, size_t colLen, uint32_t
             for (uint32_t i = 0; i < numVerts; ++i)
             {
                 const uint8_t* vp = colData + vertsOff + static_cast<size_t>(i) * 12u;
-                cd->m_pVertices[i] = { ReadF32LE(vp + 0), ReadF32LE(vp + 4), ReadF32LE(vp + 8) };
+                cd->m_pVertices[i] = CVector(ReadF32LE(vp + 0), ReadF32LE(vp + 4), ReadF32LE(vp + 8));
             }
             numVertsLoaded = numVerts;
 
@@ -1562,9 +1562,9 @@ CColModel* ParseEmbeddedColChunk(const uint8_t* colData, size_t colLen, uint32_t
             return nullptr;
         }
 
-        col->m_boundBox.m_vecMin       = { ReadF32LE(colData + 32), ReadF32LE(colData + 36), ReadF32LE(colData + 40) };
-        col->m_boundBox.m_vecMax       = { ReadF32LE(colData + 44), ReadF32LE(colData + 48), ReadF32LE(colData + 52) };
-        col->m_boundSphere.m_vecCenter = { ReadF32LE(colData + 56), ReadF32LE(colData + 60), ReadF32LE(colData + 64) };
+        col->m_boundBox.m_vecMin       = CVector(ReadF32LE(colData + 32), ReadF32LE(colData + 36), ReadF32LE(colData + 40));
+        col->m_boundBox.m_vecMax       = CVector(ReadF32LE(colData + 44), ReadF32LE(colData + 48), ReadF32LE(colData + 52));
+        col->m_boundSphere.m_vecCenter = CVector(ReadF32LE(colData + 56), ReadF32LE(colData + 60), ReadF32LE(colData + 64));
         col->m_boundSphere.m_fRadius   = ReadF32LE(colData + 68);
 
         const uint16_t numSpheres = ReadU16LE(colData + 72);
@@ -1586,7 +1586,7 @@ CColModel* ParseEmbeddedColChunk(const uint8_t* colData, size_t colLen, uint32_t
                 for (uint16_t i = 0; i < numSpheres; ++i)
                 {
                     const uint8_t* sp = colData + base + static_cast<size_t>(i) * 20u;
-                    cd->m_pSpheres[i].m_vecCenter           = { ReadF32LE(sp + 0), ReadF32LE(sp + 4), ReadF32LE(sp + 8) };
+                    cd->m_pSpheres[i].m_vecCenter           = CVector(ReadF32LE(sp + 0), ReadF32LE(sp + 4), ReadF32LE(sp + 8));
                     cd->m_pSpheres[i].m_fRadius             = ReadF32LE(sp + 12);
                     cd->m_pSpheres[i].m_Surface.m_nMaterial = static_cast<eSurfaceType>(sp[16]);
                     cd->m_pSpheres[i].m_Surface.m_nPiece    = sp[17];
@@ -1607,8 +1607,8 @@ CColModel* ParseEmbeddedColChunk(const uint8_t* colData, size_t colLen, uint32_t
                 for (uint16_t i = 0; i < numBoxes; ++i)
                 {
                     const uint8_t* bp = colData + base + static_cast<size_t>(i) * 28u;
-                    cd->m_pBoxes[i].m_vecMin              = { ReadF32LE(bp + 0), ReadF32LE(bp + 4), ReadF32LE(bp + 8) };
-                    cd->m_pBoxes[i].m_vecMax              = { ReadF32LE(bp + 12), ReadF32LE(bp + 16), ReadF32LE(bp + 20) };
+                    cd->m_pBoxes[i].m_vecMin              = CVector(ReadF32LE(bp + 0), ReadF32LE(bp + 4), ReadF32LE(bp + 8));
+                    cd->m_pBoxes[i].m_vecMax              = CVector(ReadF32LE(bp + 12), ReadF32LE(bp + 16), ReadF32LE(bp + 20));
                     cd->m_pBoxes[i].m_Surface.m_nMaterial = static_cast<eSurfaceType>(bp[24]);
                     cd->m_pBoxes[i].m_Surface.m_nPiece    = bp[25];
                     cd->m_pBoxes[i].m_Surface.m_nLighting = tColLighting(bp[26]);
@@ -1643,11 +1643,11 @@ CColModel* ParseEmbeddedColChunk(const uint8_t* colData, size_t colLen, uint32_t
                     for (uint32_t i = 0; i < numVerts; ++i)
                     {
                         const uint8_t* vp = colData + vertsBase + static_cast<size_t>(i) * 6u;
-                        cd->m_pVertices[i] = {
+                        cd->m_pVertices[i] = CVector(
                             static_cast<float>(ReadI16LE(vp + 0)) / 128.0f,
                             static_cast<float>(ReadI16LE(vp + 2)) / 128.0f,
                             static_cast<float>(ReadI16LE(vp + 4)) / 128.0f
-                        };
+                        );
                     }
                     numVertsLoaded = numVerts;
 
@@ -1704,8 +1704,8 @@ CColModel* ParseEmbeddedColChunk(const uint8_t* colData, size_t colLen, uint32_t
         {
             const CVector& c = cd->m_pSpheres[i].m_vecCenter;
             const float r = cd->m_pSpheres[i].m_fRadius;
-            expandPt({ c.x - r, c.y - r, c.z - r });
-            expandPt({ c.x + r, c.y + r, c.z + r });
+            expandPt(CVector(c.x - r, c.y - r, c.z - r));
+            expandPt(CVector(c.x + r, c.y + r, c.z + r));
         }
         if (initialized)
         {
