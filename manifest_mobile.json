@@ -1,17 +1,17 @@
 {
   "schema_version": 1,
   "apk": {
-    "version": "1.0.21",
-    "version_code": 121,
+    "version": "1.0.22",
+    "version_code": 122,
     "mandatory": true,
     "download_url": "https://github.com/Reyhanzz/search-roleplay-mobile/releases/latest/download/SearchRoleplayMobile.apk",
-    "sha256": "2833e891ab91dadfda973f73c194690e106cdea78284a1df16e96d3cc4a24c8d",
+    "sha256": "",
     "changelog": [
-      "Switched 0.3.DL custom models to on-demand engine loading with bounded LRU TXD cache and non-upscaling texture scaling to eliminate connect OOM crashes and missing textures",
-      "Loaded custom DFFs directly via CFileLoader::LoadAtomicFile/LoadClumpFile on slot 0 TXD so unloaded base TXDs no longer abort custom model loading",
-      "Added non-blocking fast cache verification, per-load missing-texture cache for high-material skins, and accurate bounds-only/mesh-bounds collision for non-solid and non-COL objects",
-      "Fixed ObjectID 0 lookup, object pool bounds, ARM64 CObject::ApplyMoveSpeed crash, RenderTarget snapshot leak/null-deref crashes, custom pickup loading, and expanded TextDraw texture slots to 512",
-      "Updated 0.3.DL Model Cache to cache-v3 with all 400 live server models"
+      "Expanded client object pool to 2000 slots (matching open.mp 0.3.DL) so objects with IDs 1000-1999 are no longer dropped",
+      "Fixed custom and underground object placement via exact CObject::Teleport instead of put_object_at ground-snap and bounding-box Z shifts",
+      "Set custom objects to universal interior area code 13 and applied server draw distance (450m minimum for custom slots) so interior and distant mappings stay visible",
+      "Implemented object NoCameraCol (CreateObject + RPC 169), material color modulation (rpGEOMETRYMODULATEMATERIALCOLOR), none-texture clearing, bold/centered MaterialText with fixed RGBA clear color, and player-attached object tinting",
+      "Fixed ObjectEditor exit crash, player-object edit flag, RPC CancelEdit (28), AttachCameraToObject, AttachObjectToPlayer null safety, and updated fallback cache defaults to cache-v4"
     ]
   },
   "remote_config": {

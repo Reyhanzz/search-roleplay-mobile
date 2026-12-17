@@ -1536,15 +1536,19 @@ void EditObject(RPCParameters *rpcParams) {
 
 	RakNet::BitStream bsData(Data,(iBitLength/8)+1,false);
 
-	bool bPlayerObj;
-	uint16_t objectId;
+	bool bPlayerObj = false;
+	uint16_t objectId = INVALID_OBJECT_ID;
 
 	bsData.Read(bPlayerObj);
 	bsData.Read(objectId);
 
-	CObjectEditor::startEditObject(objectId);
+	CObjectEditor::startEditObject(objectId, bPlayerObj);
 
-	FLog("RPC: EditObject %d", objectId);
+	FLog("RPC: EditObject %d (playerObj=%d)", objectId, bPlayerObj ? 1 : 0);
+}
+
+void CancelEdit(RPCParameters *rpcParams) {
+	CObjectEditor::cancelEdit();
 }
 
 void RegisterRPCs(RakClientInterface *pRakClient)
@@ -1596,7 +1600,7 @@ void RegisterRPCs(RakClientInterface *pRakClient)
 	pRakClient->RegisterAsRemoteProcedureCall(&RPC_EditAttachedObject, EditAttachedObject);
 	pRakClient->RegisterAsRemoteProcedureCall(&RPC_EditObject, EditObject);
 	// RPC_EnterEditObject
-	// RPC_CancelEdit
+	pRakClient->RegisterAsRemoteProcedureCall(&RPC_CancelEdit, CancelEdit);
 	// RPC_SetTargeting
 	// RPC_ClientCheckResponse
 	pRakClient->RegisterAsRemoteProcedureCall(&RPC_ShowActor, ShowActor);							// DONE
@@ -1655,6 +1659,9 @@ void UnregisterRPCs(RakClientInterface *pRakClient)
 	pRakClient->UnregisterAsRemoteProcedureCall(&RPC_ShowActor);
 	pRakClient->UnregisterAsRemoteProcedureCall(&RPC_HideActor);
 	pRakClient->UnregisterAsRemoteProcedureCall(&RPC_ChatBubble);
+	pRakClient->UnregisterAsRemoteProcedureCall(&RPC_EditAttachedObject);
+	pRakClient->UnregisterAsRemoteProcedureCall(&RPC_EditObject);
+	pRakClient->UnregisterAsRemoteProcedureCall(&RPC_CancelEdit);
 
 	pRakClient->UnregisterAsRemoteProcedureCall(&RPC_SetPlayerVirtualWorld);
 	pRakClient->UnregisterAsRemoteProcedureCall(&RPC_ModelInfo);

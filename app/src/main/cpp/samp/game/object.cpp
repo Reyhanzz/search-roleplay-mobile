@@ -7,12 +7,96 @@
 #include "Streaming.h"
 #include "game/Models/ModelInfo.h"
 
+#include <algorithm>
 #include <cmath>
 #include <strings.h>
+#include <unordered_map>
 
 extern CGame* pGame;
 extern CNetGame* pNetGame;
 extern MaterialTextGenerator* pMaterialTextGenerator;
+
+namespace
+{
+std::unordered_map<CEntityGTA*, CObject*> s_entityToObject;
+int s_noCameraColCount = 0;
+
+void RegisterObjectEntity(CEntityGTA* entity, CObject* obj)
+{
+    if (entity && obj)
+        s_entityToObject[entity] = obj;
+}
+
+void UnregisterObjectEntity(CEntityGTA* entity, CObject* obj)
+{
+    if (!entity) return;
+    auto it = s_entityToObject.find(entity);
+    if (it != s_entityToObject.end() && it->second == obj)
+        s_entityToObject.erase(it);
+}
+}
+
+CObject* CObject::FindByGtaEntity(CEntityGTA* entity)
+{
+    if (!entity) return nullptr;
+    auto it = s_entityToObject.find(entity);
+    return (it != s_entityToObject.end()) ? it->second : nullptr;
+}
+
+bool CObject::HasNoCameraColObjects()
+{
+    return s_noCameraColCount > 0;
+}
+
+void CObject::RemoveFromWorld()
+{
+    if (!m_pEntity) return;
+    ((void (*)(CEntityGTA*))(*(uintptr_t*)(*(uintptr_t*)(m_pEntity) + (VER_x32 ? 0x10 : 0x20))))(m_pEntity);
+}
+
+void CObject::AddToWorld()
+{
+    if (!m_pEntity) return;
+    ((void (*)(CEntityGTA*))(*(uintptr_t*)(*(uintptr_t*)(m_pEntity) + (VER_x32 ? 0x08 : 0x10))))(m_pEntity);
+}
+
+void CObject::ApplyDrawDistance(int modelId)
+{
+    CBaseModelInfo* mi = CModelInfo::GetModelInfo(modelId);
+    if (!mi) return;
+
+    if (CCustomModels::IsCustomSlot(modelId))
+    {
+        float targetDist = (m_fDrawDistance > 1.0f)
+            ? std::min(m_fDrawDistance * 1.5f, 2000.0f)
+            : 450.0f;
+        if (mi->m_fDrawDistance < targetDist)
+            mi->m_fDrawDistance = targetDist;
+    }
+    else if (m_fDrawDistance > 1.0f)
+    {
+        float targetDist = std::min(m_fDrawDistance, 2000.0f);
+        if (mi->m_fDrawDistance < targetDist)
+            mi->m_fDrawDistance = targetDist;
+    }
+}
+
+void CObject::TeleportExact(float x, float y, float z)
+{
+    if (!m_pEntity) return;
+    m_pEntity->SetPosn(x, y, z);
+    m_pEntity->UpdateRW();
+    m_pEntity->UpdateRwFrame();
+}
+
+void CObject::SetNoCameraCol(bool bNoCol)
+{
+    if (m_bNoCameraCol == bNoCol) return;
+    m_bNoCameraCol = bNoCol;
+    s_noCameraColCount += bNoCol ? 1 : -1;
+    if (s_noCameraColCount < 0)
+        s_noCameraColCount = 0;
+}
 
 CObject::CObject(int iModel, CVector vecPos, CVector vecRot, float fDrawDistance, uint8_t bAttached)
 {
@@ -61,6 +145,7 @@ CObject::CObject(int iModel, CVector vecPos, CVector vecRot, float fDrawDistance
 		m_MaterialTextTexture[i] = 0;
 		m_dwMaterialColor[i] = 0;
 		m_iMaterialType[i] = 0;
+		m_bMaterialClearTex[i] = false;
 		m_MaterialModel[i] = 0;
 		m_szMaterialTxd[i][0] = '\0';
 		m_szMaterialTex[i][0] = '\0';
@@ -69,6 +154,7 @@ CObject::CObject(int iModel, CVector vecPos, CVector vecRot, float fDrawDistance
 		m_szMaterialText[i] = nullptr;
 		m_iMaterialSize[i] = 0;
 		m_iMaterialFontSize[i] = 0;
+		m_bMaterialBold[i] = false;
 		m_dwMaterialFontColor[i] = 0;
 		m_dwMaterialBackColor[i] = 0;
 		m_iMaterialTextAlign[i] = 0;
@@ -76,26 +162,38 @@ CObject::CObject(int iModel, CVector vecPos, CVector vecRot, float fDrawDistance
 	m_bHasMaterial = false;
 	m_bHasMaterialText = false;
 	m_bForceRender = false;
+	m_bNoCameraCol = false;
 	m_byteMoving = 0;
 	m_fMoveSpeed = 0.0f;
 	m_bNeedRotate = false;
 
-	ScriptCommand(&create_object, iModel, vecPos.x, vecPos.y, vecPos.z, &m_dwGTAId);
+	float createZ = (vecPos.z <= -99.0f) ? 0.0f : vecPos.z;
+	ScriptCommand(&create_object, iModel, vecPos.x, vecPos.y, createZ, &m_dwGTAId);
     if(!m_dwGTAId) return;
-
-    ScriptCommand(&put_object_at, m_dwGTAId, vecPos.x, vecPos.y, vecPos.z);
 
 	m_pEntity = GamePool_Object_GetAt(m_dwGTAId);
 
     if(!m_pEntity) return;
 
+    m_pEntity->m_nAreaCode = AREA_CODE_13;
+    ApplyDrawDistance(iModel);
+    TeleportExact(vecPos.x, vecPos.y, vecPos.z);
     InstantRotate(vecRot.x, vecRot.y ,vecRot.z);
+    RegisterObjectEntity(m_pEntity, this);
 }
 
 CObject::~CObject()
 {
+    if (m_bNoCameraCol)
+    {
+        m_bNoCameraCol = false;
+        if (s_noCameraColCount > 0)
+            --s_noCameraColCount;
+    }
+
     if(m_pEntity)
     {
+        UnregisterObjectEntity(m_pEntity, this);
         auto modelIdx = m_pEntity->m_nModelIndex;
         ScriptCommand(&destroy_object, m_dwGTAId);
         CStreaming::RemoveModelIfNoRefs(modelIdx);
@@ -158,6 +256,9 @@ void CObject::Process(float fElapsedTime)
 
 	if (m_byteMoving & 1)
 	{
+		if (!m_pEntity)
+			return;
+
 		CVector vecSpeed = { 0.0f, 0.0f, 0.0f };
 		RwMatrix matEnt;
         matEnt = m_pEntity->GetMatrix().ToRwMatrix();
@@ -182,11 +283,12 @@ void CObject::Process(float fElapsedTime)
 			if (m_bNeedRotate) {
 				m_quatTarget.GetMatrix(reinterpret_cast<RwMatrix *>(&matEnt));
 			}
+			RemoveFromWorld();
 			m_pEntity->SetMatrix((CMatrix&)matEnt);
             m_pEntity->UpdateRW();
             m_pEntity->UpdateRwFrame();
 
-            m_pEntity->Add();
+            AddToWorld();
 			StopMoving();
 			return;
 		}
@@ -259,14 +361,13 @@ void CObject::Process(float fElapsedTime)
             matEnt = m_pEntity->GetMatrix().ToRwMatrix();
 		}
 
-        // CPhysical::Remove
-        ((void (*)(CEntityGTA*))(*(uintptr_t*)( *(uintptr*)(m_pEntity) + (VER_x32 ? 0x10 : 0x10*2) )))(m_pEntity);
+        RemoveFromWorld();
 
 		m_pEntity->SetMatrix((CMatrix&)matEnt);
         m_pEntity->UpdateRW();
         m_pEntity->UpdateRwFrame();
 
-        m_pEntity->Add();
+        AddToWorld();
 	}
 }
 
@@ -298,15 +399,14 @@ void CObject::InstantRotate(float x, float y, float z)
     y = DegreesToRadians(y);
     z = DegreesToRadians(z);
 
-    // CPhysical::Remove
-    ((void (*)(CEntityGTA*))(*(uintptr_t*)( *(uintptr*)(m_pEntity) + (VER_x32 ? 0x10 : 0x10*2) )))(m_pEntity);
+    RemoveFromWorld();
 
     m_pEntity->SetOrientation(x, y, z);
 
     m_pEntity->UpdateRW();
     m_pEntity->UpdateRwFrame();
 
-    m_pEntity->Add();
+    AddToWorld();
 }
 
 // 0.3.7
@@ -399,7 +499,9 @@ void CObject::SetMaterial(int iModel, int iMaterialIndex, char* txdname, char* t
 			m_szMaterialTex[iMaterialIndex][0] = '\0';
 		}
 
-		if (texturename && texturename[0] && strcasecmp(texturename, "none") != 0) {
+		m_bMaterialClearTex[iMaterialIndex] = (texturename && strcasecmp(texturename, "none") == 0);
+
+		if (texturename && texturename[0] && !m_bMaterialClearTex[iMaterialIndex]) {
 			uintptr_t foundTex = 0;
 			bool isCustomId = (iModel >= CCustomModels::MIN_CUSTOM_OBJECT_ID && iModel <= CCustomModels::MAX_CUSTOM_OBJECT_ID) ||
 			                  (iModel >= CCustomModels::MIN_CUSTOM_SKIN_ID && iModel <= CCustomModels::MAX_CUSTOM_SKIN_ID);
@@ -425,6 +527,10 @@ void CObject::SetMaterialText(int index, char* text, int materialSize, char* fon
 {
 	if (index < 0 || index >= 16) return;
 
+	if (m_MaterialTexture[index]) {
+		RwTextureDestroy(reinterpret_cast<RwTexture *>(m_MaterialTexture[index]));
+		m_MaterialTexture[index] = 0;
+	}
 	if (m_MaterialTextTexture[index]) {
         RwTextureDestroy(reinterpret_cast<RwTexture *>(m_MaterialTextTexture[index]));
 		m_MaterialTextTexture[index] = 0;
@@ -433,6 +539,7 @@ void CObject::SetMaterialText(int index, char* text, int materialSize, char* fon
     m_MaterialTextIndex = index;
 
 	m_dwMaterialColor[index] = 0;
+	m_bMaterialClearTex[index] = false;
 	m_iMaterialType[index] = MATERIAL_TYPE_TEXT;
 
 	if (m_szMaterialText[index] != nullptr) {
@@ -450,6 +557,7 @@ void CObject::SetMaterialText(int index, char* text, int materialSize, char* fon
 
 	m_iMaterialSize[index] = materialSize;
 	m_iMaterialFontSize[index] = fontSize;
+	m_bMaterialBold[index] = bold;
 	m_dwMaterialFontColor[index] = dwFontColor;
 	m_dwMaterialBackColor[index] = dwBackColor;
 	m_iMaterialTextAlign[index] = textAlignment;
@@ -465,7 +573,7 @@ void CObject::ProcessMaterialText()
 			if (scaledFontSize < 1) scaledFontSize = 1;
 			m_MaterialTextTexture[i] = reinterpret_cast<uintptr_t>(pMaterialTextGenerator->Generate(
                     m_szMaterialText[i], m_iMaterialSize[i], scaledFontSize,
-                    false, m_dwMaterialFontColor[i], m_dwMaterialBackColor[i],
+                    m_bMaterialBold[i], m_dwMaterialFontColor[i], m_dwMaterialBackColor[i],
                     m_iMaterialTextAlign[i]));
 			m_bHasMaterialText = true;
 		}
@@ -489,14 +597,13 @@ void CObject::MoveTo(float fX, float fY, float fZ, float fSpeed, float fRotX, fl
 			m_quatTarget.GetMatrix(reinterpret_cast<RwMatrix *>(&mat));
 		}
 
-        // CPhysical::Remove
-        ((void (*)(CEntityGTA*))(*(uintptr_t*)( *(uintptr*)(m_pEntity) + (VER_x32 ? 0x10 : 0x10*2) )))(m_pEntity);
+        RemoveFromWorld();
 
 		m_pEntity->SetMatrix((CMatrix&)mat);
         m_pEntity->UpdateRW();
         m_pEntity->UpdateRwFrame();
 
-        m_pEntity->Add();
+        AddToWorld();
 	}
 
 	m_dwMoveTick = GetTickCount();
@@ -547,9 +654,12 @@ void CObject::MoveTo(float fX, float fY, float fZ, float fSpeed, float fRotX, fl
 // 0.3.7
 void CObject::StopMoving()
 {
-	CVector vec = { 0.0f, 0.0f, 0.0f };
-	m_pEntity->SetVelocity(vec);
-	m_pEntity->SetTurnSpeed(vec);
+	if (m_pEntity)
+	{
+		CVector vec = { 0.0f, 0.0f, 0.0f };
+		m_pEntity->SetVelocity(vec);
+		m_pEntity->SetTurnSpeed(vec);
+	}
 
 	m_byteMoving &= ~1;
 }
@@ -672,9 +782,9 @@ void CObject::SetPos(float x, float y, float z)
     m_vecInitialPos.x = x;
     m_vecInitialPos.y = y;
     m_vecInitialPos.z = z;
-    if (GamePool_Object_GetAt(m_dwGTAId))
+    if (m_pEntity && GamePool_Object_GetAt(m_dwGTAId))
     {
-        ScriptCommand(&put_object_at, m_dwGTAId, x, y, z);
+        TeleportExact(x, y, z);
     }
 }
 
@@ -689,9 +799,9 @@ void CObject::RefreshCustomModel(int32_t serverModelId)
         {
             CVector curPos = m_pEntity ? m_pEntity->GetPosition() : m_vecInitialPos;
             bool prevCollision = m_pEntity ? (m_pEntity->m_bUsesCollision != 0) : !m_bAttachedToPed;
-            eAreaCodes prevArea = m_pEntity ? m_pEntity->m_nAreaCode : AREA_CODE_NORMAL_WORLD;
             if (m_pEntity && m_dwGTAId)
             {
+                UnregisterObjectEntity(m_pEntity, this);
                 auto oldIdx = m_pEntity->m_nModelIndex;
                 ScriptCommand(&destroy_object, m_dwGTAId);
                 CStreaming::RemoveModelIfNoRefs(oldIdx);
@@ -699,17 +809,20 @@ void CObject::RefreshCustomModel(int32_t serverModelId)
             m_pEntity = nullptr;
             m_dwGTAId = 0;
 
-            ScriptCommand(&create_object, resolved, curPos.x, curPos.y, curPos.z, &m_dwGTAId);
+            float createZ = (curPos.z <= -99.0f) ? 0.0f : curPos.z;
+            ScriptCommand(&create_object, resolved, curPos.x, curPos.y, createZ, &m_dwGTAId);
             if (m_dwGTAId)
             {
-                ScriptCommand(&put_object_at, m_dwGTAId, curPos.x, curPos.y, curPos.z);
                 m_pEntity = GamePool_Object_GetAt(m_dwGTAId);
                 m_iModel = resolved;
                 if (m_pEntity)
                 {
                     m_pEntity->m_bUsesCollision = m_bAttachedToPed ? false : prevCollision;
-                    m_pEntity->m_nAreaCode = prevArea;
+                    m_pEntity->m_nAreaCode = AREA_CODE_13;
+                    ApplyDrawDistance(resolved);
+                    TeleportExact(curPos.x, curPos.y, curPos.z);
                     InstantRotate(m_vecRotation.x, m_vecRotation.y, m_vecRotation.z);
+                    RegisterObjectEntity(m_pEntity, this);
                 }
             }
         }

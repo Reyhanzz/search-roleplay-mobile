@@ -33,10 +33,11 @@ public:
     static void startEditPlayerAttach(int slot);
 
     static void
-    SendOnEditAttach(int response, int index, int modelid, int bone, CVector offset, CVector rot, CVector scale);
+    SendOnEditAttach(int response, int index, int modelid, int bone, CVector offset, CVector rot, CVector scale, uint32_t color1 = 0, uint32_t color2 = 0);
 
     static void showGui();
 
-    static void startEditObject(uint16_t objectId);
+    static void startEditObject(uint16_t objectId, bool bPlayerObj = false);
+    static void cancelEdit();
 };
 #pragma pack(pop)

@@ -2275,8 +2275,15 @@ void CPlayerPed::AttachObject(ATTACHED_OBJECT_INFO* pInfo, int iSlot)
     CVector vecPos = m_pPed->GetPosition();
     CVector vecRot{ 0.0f, 0.0f, 0.0f };
     attach.pObject = new CObject(static_cast<int32_t>(pInfo->dwModelId), vecPos, vecRot, 200.0f, 1);
-    if (attach.pObject && attach.pObject->m_pEntity)
-        attach.pObject->m_pEntity->m_bUsesCollision = false;
+    if (attach.pObject)
+    {
+        if (attach.pObject->m_pEntity)
+            attach.pObject->m_pEntity->m_bUsesCollision = false;
+        if (pInfo->dwColor[0] != 0)
+            attach.pObject->SetMaterial(-1, 0, nullptr, nullptr, pInfo->dwColor[0]);
+        if (pInfo->dwColor[1] != 0)
+            attach.pObject->SetMaterial(-1, 1, nullptr, nullptr, pInfo->dwColor[1]);
+    }
 }
 
 void CPlayerPed::SetAttachOffset(int iSlot, CVector pos, CVector rot)

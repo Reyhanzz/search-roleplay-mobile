@@ -45,20 +45,29 @@ void MaterialTextGenerator::Render(const char* text, const ImVec2& size, int fon
 		ImVec2 text_size = pUI->renderer()->calculateTextSize(info, font_size);
 
 		ImVec2 text_pos;
+		float centerY = (size.y - text_size.y) * 0.5f;
+		if (centerY < 0.0f) centerY = 0.0f;
 		switch (text_align)
 		{
 			case 0: // LEFT
-				text_pos = ImVec2(0.0f, 0.0f);
+				text_pos = ImVec2(0.0f, centerY);
 				break;
 			case 1: // CENTER
-				text_pos = ImVec2((size.x - text_size.x) / 2, (size.y - text_size.y) / 2);
+				text_pos = ImVec2((size.x - text_size.x) * 0.5f, centerY);
 				break;
 			case 2: // RIGHT
-				text_pos = ImVec2(size.x - text_size.x, 0.0f);
+				text_pos = ImVec2(size.x - text_size.x, centerY);
+				break;
+			default:
+				text_pos = ImVec2(0.0f, centerY);
 				break;
 		}
 
 		pUI->renderer()->drawText(text_pos, font_color, info, false, font_size);
+		if (bold)
+		{
+			pUI->renderer()->drawText(ImVec2(text_pos.x + 1.0f, text_pos.y), font_color, info, false, font_size);
+		}
 
         ImGui::EndFrame();
 		ImGui::Render();
@@ -90,8 +99,12 @@ RwTexture* MaterialTextGenerator::Generate(const char* text, int size, int font_
 	{
 		m_camera->frameBuffer = raster;
 		CVisibilityPlugins::SetRenderWareCamera(m_camera);
-		// RwCameraClear
-		RwCameraClear(m_camera, reinterpret_cast<RwRGBA *>(&background_color), 3);
+		RwRGBA clearColor{};
+		clearColor.alpha = static_cast<RwUInt8>((background_color >> 24) & 0xFFu);
+		clearColor.red   = static_cast<RwUInt8>((background_color >> 16) & 0xFFu);
+		clearColor.green = static_cast<RwUInt8>((background_color >> 8) & 0xFFu);
+		clearColor.blue  = static_cast<RwUInt8>(background_color & 0xFFu);
+		RwCameraClear(m_camera, &clearColor, 3);
 		RwCameraBeginUpdate((RwCamera*)m_camera);
 		DefinedState();
 		Render(text, ImVec2(width, height), font_size, bold, fix_color(font_color), fix_color(background_color), alignment);

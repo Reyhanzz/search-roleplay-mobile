@@ -2830,7 +2830,7 @@ RpAtomic* ObjectMaterialCallBack(RpAtomic* rpAtomic, CObject* pObject)
 {
     if(!rpAtomic || rpAtomic->object.object.type != 1 || !rpAtomic->geometry || !pObject) return rpAtomic;
     int iTotalEntries = rpAtomic->geometry->matList.numMaterials;
-    if (iTotalEntries > 16) iTotalEntries = 16; // fix fucking bug :|
+    if (iTotalEntries > 16) iTotalEntries = 16;
     for (int i = 0; i < iTotalEntries; i++)
     {
         RpMaterial* mat = rpAtomic->geometry->matList.materials[i];
@@ -2839,8 +2839,13 @@ RpAtomic* ObjectMaterialCallBack(RpAtomic* rpAtomic, CObject* pObject)
         {
             if (pObject->m_MaterialTexture[i])
                 mat->texture = (RwTexture*)pObject->m_MaterialTexture[i];
+            else if (pObject->m_bMaterialClearTex[i])
+                mat->texture = nullptr;
             if (pObject->m_dwMaterialColor[i] != 0)
+            {
                 ApplyMaterialColorAbgr(mat, pObject->m_dwMaterialColor[i]);
+                rpAtomic->geometry->flags |= rpGEOMETRYMODULATEMATERIALCOLOR;
+            }
         }
     }
 
@@ -2852,7 +2857,7 @@ RpAtomic* ObjectMaterialTextCallBack(RpAtomic* rpAtomic, CObject* pObject)
     if(!rpAtomic || rpAtomic->object.object.type != 1 || !rpAtomic->geometry || !pObject) return rpAtomic;
 
     int iTotalEntries = rpAtomic->geometry->matList.numMaterials;
-    if (iTotalEntries > 16) iTotalEntries = 16; // fix fucking bug :|
+    if (iTotalEntries > 16) iTotalEntries = 16;
     for (int i = 0; i < iTotalEntries; i++)
     {
         RpMaterial* mat = rpAtomic->geometry->matList.materials[i];
@@ -2874,6 +2879,8 @@ RpAtomic* ObjectMaterialApplyCallBack(RpAtomic* rpAtomic, ObjectMaterialSaveStat
     int iTotalEntries = rpAtomic->geometry->matList.numMaterials;
     if (iTotalEntries > 16) iTotalEntries = 16;
 
+    bool needModulate = false;
+
     for (int i = 0; i < iTotalEntries; i++)
     {
         RpMaterial* mat = rpAtomic->geometry->matList.materials[i];
@@ -2881,7 +2888,7 @@ RpAtomic* ObjectMaterialApplyCallBack(RpAtomic* rpAtomic, ObjectMaterialSaveStat
 
         bool applyMat = (pObject->m_bHasMaterial &&
                          pObject->m_iMaterialType[i] == MATERIAL_TYPE_MATERIAL &&
-                         (pObject->m_MaterialTexture[i] != 0 || pObject->m_dwMaterialColor[i] != 0));
+                         (pObject->m_MaterialTexture[i] != 0 || pObject->m_bMaterialClearTex[i] || pObject->m_dwMaterialColor[i] != 0));
         bool applyText = (pObject->m_bHasMaterialText &&
                           pObject->m_iMaterialType[i] == MATERIAL_TYPE_TEXT &&
                           pObject->m_MaterialTextTexture[i] != 0);
@@ -2898,13 +2905,27 @@ RpAtomic* ObjectMaterialApplyCallBack(RpAtomic* rpAtomic, ObjectMaterialSaveStat
         {
             if (pObject->m_MaterialTexture[i])
                 mat->texture = (RwTexture*)pObject->m_MaterialTexture[i];
+            else if (pObject->m_bMaterialClearTex[i])
+                mat->texture = nullptr;
             if (pObject->m_dwMaterialColor[i] != 0)
+            {
                 ApplyMaterialColorAbgr(mat, pObject->m_dwMaterialColor[i]);
+                needModulate = true;
+            }
         }
         else if (applyText)
         {
             mat->texture = (RwTexture*)pObject->m_MaterialTextTexture[i];
         }
+    }
+
+    if (needModulate && (rpAtomic->geometry->flags & rpGEOMETRYMODULATEMATERIALCOLOR) == 0)
+    {
+        if (pState->geomCount < ObjectMaterialSaveState::MAX_SAVED_GEOMS)
+        {
+            pState->geomEntries[pState->geomCount++] = { rpAtomic->geometry, rpAtomic->geometry->flags };
+        }
+        rpAtomic->geometry->flags |= rpGEOMETRYMODULATEMATERIALCOLOR;
     }
 
     return rpAtomic;
@@ -2913,6 +2934,16 @@ RpAtomic* ObjectMaterialApplyCallBack(RpAtomic* rpAtomic, ObjectMaterialSaveStat
 void RestoreObjectMaterials(ObjectMaterialSaveState* pState)
 {
     if (!pState) return;
+    for (int i = pState->geomCount - 1; i >= 0; --i)
+    {
+        RpGeometry* geom = pState->geomEntries[i].geom;
+        if (geom)
+        {
+            geom->flags = pState->geomEntries[i].flags;
+        }
+    }
+    pState->geomCount = 0;
+
     for (int i = pState->count - 1; i >= 0; --i)
     {
         RpMaterial* mat = pState->entries[i].mat;

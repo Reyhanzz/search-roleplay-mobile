@@ -5,6 +5,7 @@
 #include "Camera.h"
 #include "../vendor/armhook/patch.h"
 #include "scripting.h"
+#include <dlfcn.h>
 
 void CCamera::InjectHooks() {
 
@@ -74,5 +75,19 @@ void CCamera::InterpolateCameraLookAt(CVector *posFrom, CVector *posTo, int time
 {
     ScriptCommand(&lock_camera_position, 1);
     ScriptCommand(&point_camera_transverse, posFrom->x, posFrom->y, posFrom->z, posTo->x, posTo->y, posTo->z, time, mode);
+}
+
+void CCamera::AttachToEntity(CEntityGTA *pEntity)
+{
+    if (!pEntity || !CHook::lib) return;
+    using FnTakeControlAttach = void (*)(CCamera*, CEntityGTA*, CEntityGTA*, CVector*, CVector*, float, int16_t, int32_t);
+    static FnTakeControlAttach fn = reinterpret_cast<FnTakeControlAttach>(
+        dlsym(CHook::lib, "_ZN7CCamera25TakeControlAttachToEntityEP7CEntityS1_R7CVectorS3_fsi"));
+    if (!fn) return;
+
+    CCamera* pCamera = reinterpret_cast<CCamera*>(g_libGTASA + (VER_x32 ? 0x00951FA8 : 0xBBA8D0));
+    CVector offset(0.0f, 0.0f, 0.0f);
+    CVector lookAt(0.0f, 1.0f, 0.0f);
+    fn(pCamera, nullptr, pEntity, &offset, &lookAt, 0.0f, static_cast<int16_t>(eSwitchType::JUMPCUT), 1);
 }
 

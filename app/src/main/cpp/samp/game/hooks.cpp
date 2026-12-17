@@ -1,6 +1,7 @@
 #include <GLES2/gl2.h>
 #include <dirent.h>
 #include <strings.h>
+#include <vector>
 #include "../main.h"
 #include "../vendor/armhook/patch.h"
 #include "game.h"
@@ -260,7 +261,7 @@ void CEntity_Render_hook(CEntityGTA* pEntity)
     if (iBuildingToRemoveCount >= 1)
     {
         if (*(uintptr_t*)pEntity != g_libGTASA + (VER_x32 ? 0x667D18 : 0x8300A0) &&
-            (!pNetGame || !pNetGame->GetObjectPool() || !pNetGame->GetObjectPool()->GetObjectFromGtaPtr(pEntity)))
+            !CObject::FindByGtaEntity(pEntity))
         {
             const uint16_t modelId = static_cast<uint16_t>(pEntity->GetModelId());
             if (!CCustomModels::IsCustomSlot(modelId))
@@ -299,8 +300,7 @@ void CObject_Render_hook(CObjectGta* thiz)
 	if(pNetGame && object != 0)
 	{
 		ObjectMaterialSaveState saveState{};
-		CObjectPool* pObjectPool = pNetGame->GetObjectPool();
-		CObject *pObject = pObjectPool ? pObjectPool->FindObjectFromGtaPtr(object) : nullptr;
+		CObject *pObject = CObject::FindByGtaEntity(object);
 		if(pObject && pObject->m_pEntity && (pObject->m_bHasMaterial || pObject->m_bHasMaterialText))
 		{
 			RwObject* rwObject = (RwObject*)pObject->m_pEntity->m_pRwObject;
@@ -308,17 +308,48 @@ void CObject_Render_hook(CObjectGta* thiz)
 			{
 				saveState.pObject = pObject;
 				saveState.count = 0;
+				saveState.geomCount = 0;
 				RwFrameForAllObjects((RwFrame*)rwObject->parent, (RwObject *(*)(RwObject *, void *))ObjectMaterialApplyCallBack, &saveState);
 			}
 		}
 
         CObject_Render(object);
 
-		if (saveState.count > 0)
+		if (saveState.count > 0 || saveState.geomCount > 0)
 		{
 			RestoreObjectMaterials(&saveState);
 		}
 	}
+}
+
+bool (*CCamera__CameraColDetAndReact)(void* thiz, CVector* vecFrom, CVector* vecTo);
+bool CCamera__CameraColDetAndReact_hook(void* thiz, CVector* vecFrom, CVector* vecTo)
+{
+	if (!CObject::HasNoCameraColObjects() || !pNetGame)
+		return CCamera__CameraColDetAndReact(thiz, vecFrom, vecTo);
+
+	CObjectPool* pObjectPool = pNetGame->GetObjectPool();
+	if (!pObjectPool)
+		return CCamera__CameraColDetAndReact(thiz, vecFrom, vecTo);
+
+	std::vector<CPhysical*> disabled;
+	for (OBJECTID i = 0; i < MAX_OBJECTS; ++i)
+	{
+		CObject* pObj = pObjectPool->GetAt(i);
+		if (pObj && pObj->m_bNoCameraCol && pObj->m_pEntity && pObj->m_pEntity->m_bUsesCollision)
+		{
+			pObj->m_pEntity->m_bUsesCollision = 0;
+			disabled.push_back(pObj->m_pEntity);
+		}
+	}
+
+	bool result = CCamera__CameraColDetAndReact(thiz, vecFrom, vecTo);
+
+	for (CPhysical* ent : disabled)
+	{
+		ent->m_bUsesCollision = 1;
+	}
+	return result;
 }
 
 /*((void (*)(void))(g_libGTASA + 0x5D1F48 + 1))();
@@ -2001,6 +2032,7 @@ void InstallHooks()
 
     CHook::InlineHook("_ZN16CTaskSimpleGetUp10ProcessPedEP4CPed", &CTaskSimpleGetUp__ProcessPed_hook, &CTaskSimpleGetUp__ProcessPed); // CTaskSimpleGetUp::ProcessPed
     CHook::InlineHook("_ZN7CObject6RenderEv", &CObject_Render_hook, & CObject_Render);
+    CHook::InlineHook("_ZN7CCamera20CameraColDetAndReactEP7CVectorS1_", &CCamera__CameraColDetAndReact_hook, &CCamera__CameraColDetAndReact);
 
     CHook::Redirect("_Z19PlayerIsEnteringCarv", &PlayerIsEnteringCar);
     if(*(uint8_t *)(g_libGTASA + (VER_x32 ? 0x6B8B9C:0x896135)))

@@ -266,6 +266,10 @@ void ScrCreateObject(RPCParameters* rpcParams)
 	pObjectPool->New(ObjectID, iModel, vecPos, vecRot, fDrawDistance);
 
 	CObject* pObject = pObjectPool->GetAt(ObjectID);
+	if (pObject && byteNoCameraCol != 0)
+	{
+		pObject->SetNoCameraCol(true);
+	}
 	if (AttachedObjectID != INVALID_OBJECT_ID)
 	{
 		if (pObject) {
@@ -1111,20 +1115,28 @@ void ScrAttachObjectToPlayer(RPCParameters* rpcParams)
 	if (pPlayerPool->GetLocalPlayerID() == PlayerID)
 	{
 		CLocalPlayer* pLocalPlayer = pPlayerPool->GetLocalPlayer();
-		ScriptCommand(&attach_object_to_actor,
-			pObject->m_dwGTAId,
-			pLocalPlayer->GetPlayerPed()->m_dwGTAId,
-			offsetX, offsetY, offsetZ,
-			rX, rY, rZ);
+		CPlayerPed* pPed = pLocalPlayer ? pLocalPlayer->GetPlayerPed() : nullptr;
+		if (pPed && pPed->m_dwGTAId && pObject->m_dwGTAId)
+		{
+			ScriptCommand(&attach_object_to_actor,
+				pObject->m_dwGTAId,
+				pPed->m_dwGTAId,
+				offsetX, offsetY, offsetZ,
+				rX, rY, rZ);
+		}
 	}
 	else
 	{
 		CRemotePlayer* pRemotePlayer = pPlayerPool->GetAt(PlayerID);
-		ScriptCommand(&attach_object_to_actor,
-			pObject->m_dwGTAId,
-			pRemotePlayer->GetPlayerPed()->m_dwGTAId,
-			offsetX, offsetY, offsetZ,
-			rX, rY, rZ);
+		CPlayerPed* pPed = pRemotePlayer ? pRemotePlayer->GetPlayerPed() : nullptr;
+		if (pPed && pPed->m_dwGTAId && pObject->m_dwGTAId)
+		{
+			ScriptCommand(&attach_object_to_actor,
+				pObject->m_dwGTAId,
+				pPed->m_dwGTAId,
+				offsetX, offsetY, offsetZ,
+				rX, rY, rZ);
+		}
 	}
 }
 // 0.3.7
@@ -1997,26 +2009,42 @@ void ScrStopObject(RPCParameters* rpcParams)
 	}
 }
 
+void ScrSetObjectNoCameraCol(RPCParameters* rpcParams)
+{
+	unsigned char* Data = reinterpret_cast<unsigned char*>(rpcParams->input);
+	int iBitLength = rpcParams->numberOfBitsOfData;
+	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
+
+	OBJECTID ObjectID = INVALID_OBJECT_ID;
+	if (!bsData.Read(ObjectID)) return;
+
+	CObjectPool* pObjectPool = pNetGame ? pNetGame->GetObjectPool() : nullptr;
+	CObject* pObject = pObjectPool ? pObjectPool->GetAt(ObjectID) : nullptr;
+	if (pObject)
+	{
+		pObject->SetNoCameraCol(true);
+	}
+}
+
 void AttachCameraToObject(RPCParameters *rpcParams)
 {
 	unsigned char* Data = reinterpret_cast<unsigned char *>(rpcParams->input);
 	int iBitLength = rpcParams->numberOfBitsOfData;
 	RakNet::BitStream bsData((unsigned char*)Data, (iBitLength / 8) + 1, false);
 
-	CObjectPool *pObjectPool = pNetGame->GetObjectPool();
+	CObjectPool *pObjectPool = pNetGame ? pNetGame->GetObjectPool() : nullptr;
 	if(pObjectPool)
 	{
-		OBJECTID objectId;
+		OBJECTID objectId = INVALID_OBJECT_ID;
 
 		bsData.Read(objectId);
-		if(objectId < 0 || objectId >= MAX_OBJECTS) 
+		if(objectId >= MAX_OBJECTS)
 			return;
 
 		CObject *pObject = pObjectPool->GetAt(objectId);
-		if(pObject)
+		if(pObject && pObject->m_pEntity)
 		{
-			//if(pGameCamera)
-				//pGameCamera->AttachToEntity(pObject);
+			CCamera::AttachToEntity(pObject->m_pEntity);
 		}
 	}
 }
@@ -2113,7 +2141,7 @@ void RegisterScriptRPCs(RakClientInterface *pRakClient)
 	pRakClient->RegisterAsRemoteProcedureCall(&RPC_ScrInterpolateCamera, ScrInterpolateCamera);
 	pRakClient->RegisterAsRemoteProcedureCall(&RPC_ClickTextDraw, ScrSelectTextDraw);
 	pRakClient->RegisterAsRemoteProcedureCall(&RPC_ScrSetObjectMaterial, ScrSetObjectMaterial);
-	// RPC_ScrObjectNoCameraCol
+	pRakClient->RegisterAsRemoteProcedureCall(&RPC_ScrObjectNoCameraCol, ScrSetObjectNoCameraCol);
 	pRakClient->RegisterAsRemoteProcedureCall(&RPC_ScrApplyActorAnimation, ScrApplyActorAnimation);
 	pRakClient->RegisterAsRemoteProcedureCall(&RPC_ScrClearActorAnimations, ScrClearActorAnimation);
 	pRakClient->RegisterAsRemoteProcedureCall(&RPC_ScrSetActorFacingAngle, ScrSetActorFacingAngle);
@@ -2132,6 +2160,7 @@ void UnregisterScriptRPCs(RakClientInterface *pRakClient)
 	pRakClient->UnregisterAsRemoteProcedureCall(&RPC_ScrSetGravity);
 
 	pRakClient->UnregisterAsRemoteProcedureCall(&RPC_ScrCreateObject);
+	pRakClient->UnregisterAsRemoteProcedureCall(&RPC_ScrObjectNoCameraCol);
 
 	pRakClient->UnregisterAsRemoteProcedureCall(&RPC_ScrTogglePlayerSpectating);
 

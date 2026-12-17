@@ -106,12 +106,21 @@ struct ObjectMaterialSaveEntry
 	RwRGBA      color;
 };
 
+struct ObjectGeometrySaveEntry
+{
+	RpGeometry* geom;
+	RwUInt32    flags;
+};
+
 struct ObjectMaterialSaveState
 {
 	static constexpr int MAX_SAVED = 64;
+	static constexpr int MAX_SAVED_GEOMS = 16;
 	CObject* pObject;
 	ObjectMaterialSaveEntry entries[MAX_SAVED];
 	int count;
+	ObjectGeometrySaveEntry geomEntries[MAX_SAVED_GEOMS];
+	int geomCount;
 };
 
 RpAtomic* ObjectMaterialCallBack(RpAtomic* rpAtomic, CObject* pObject);

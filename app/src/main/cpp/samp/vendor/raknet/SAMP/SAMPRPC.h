@@ -143,6 +143,7 @@ extern int RPC_ScrVehicleParamsEx;
 extern int RPC_ScrInterpolateCamera;
 extern int RPC_ScrRemoveBuilding;
 extern int RPC_ScrSetObjectMaterial;
+extern int RPC_ScrObjectNoCameraCol;
 extern int RPC_ScrSetArmedWeapon;
 extern int RPC_ScrSetActorFacingAngle;
 extern int RPC_ScrSetActorPos;
@@ -154,6 +155,7 @@ extern int RPC_SetPlayerSkillLevel;
 extern int RPC_EditObject;
 extern int RPC_EditAttachedObject;
 extern int RPC_EnterEditObject;
+extern int RPC_CancelEdit;
 
 // SA-MP 0.3.DL custom model & virtual world RPCs
 extern int RPC_SetPlayerVirtualWorld;

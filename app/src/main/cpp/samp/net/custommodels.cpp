@@ -2448,8 +2448,8 @@ bool LoadCustomModelIntoEngine(CustomModelEntry& entry, bool refreshWorld)
         else
             objMi->m_nFlags    = static_cast<uint16_t>(1u << 6);
         objMi->m_pColModel     = nullptr;
-        float baseDrawDist     = (baseMi && baseMi->m_fDrawDistance > 10.0f) ? baseMi->m_fDrawDistance : 300.0f;
-        objMi->m_fDrawDistance = std::max(300.0f, baseDrawDist);
+        float baseDrawDist     = (baseMi && baseMi->m_fDrawDistance > 10.0f) ? baseMi->m_fDrawDistance : 450.0f;
+        objMi->m_fDrawDistance = std::max(450.0f, baseDrawDist);
 
         char mname[21];
         snprintf(mname, sizeof(mname), "dlobj_%d", entry.newId);

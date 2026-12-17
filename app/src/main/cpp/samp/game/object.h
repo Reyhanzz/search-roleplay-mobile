@@ -38,6 +38,11 @@ public:
 	bool AttachedToMovingEntity();
 
     void SetPos(float x, float y, float z);
+	void TeleportExact(float x, float y, float z);
+	void SetNoCameraCol(bool bNoCol);
+
+	static CObject* FindByGtaEntity(CEntityGTA* entity);
+	static bool HasNoCameraColObjects();
 
 	/* attach */
 	uint16_t	m_AttachedVehicleID;
@@ -51,18 +56,21 @@ public:
 	uint32_t	m_dwMaterialColor[16];
 	uintptr_t	m_MaterialTextTexture[16];
 	int			m_iMaterialType[16];
+	bool		m_bMaterialClearTex[16];
 	bool		m_bHasMaterial;
 	bool		m_bHasMaterialText;
 	/* materialText */
 	char* m_szMaterialText[16];
 	int			m_iMaterialSize[16];
 	int			m_iMaterialFontSize[16];
+	bool		m_bMaterialBold[16];
 	uint32_t	m_dwMaterialFontColor[16];
 	uint32_t	m_dwMaterialBackColor[16];
 	int			m_iMaterialTextAlign[16];
 
 	bool		m_bAttachedToPed;
 	bool		m_bForceRender;
+	bool		m_bNoCameraCol;
 
     CPhysical		*m_pEntity;
     uint8_t		m_byteMoving;
@@ -72,6 +80,9 @@ public:
 	void RefreshCustomModel(int32_t serverModelId);
 
 private:
+	void RemoveFromWorld();
+	void AddToWorld();
+	void ApplyDrawDistance(int modelId);
 	RwMatrix	m_Matrix;
 	CVector		m_vecRotation;
 	CVector		m_vecInitialPos;
