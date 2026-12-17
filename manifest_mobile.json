@@ -5,7 +5,7 @@
     "version_code": 123,
     "mandatory": true,
     "download_url": "https://github.com/Reyhanzz/search-roleplay-mobile/releases/latest/download/SearchRoleplayMobile.apk",
-    "sha256": "",
+    "sha256": "0060138a9ade9df0682c1c17cf8df95016991245972ed955b3772964235c56e4",
     "changelog": [
       "Fixed SIGABRT crash in NVEventGetNextEvent (pthread_cond_wait / destroyed mutex) caused by libGTASA cleanup() and Activity recreation on Android 9+",
       "Expanded SAMP Activity configChanges and switched launchMode to singleTop so switching apps or tapping the launcher icon resumes gameplay instead of destroying the game Activity",
