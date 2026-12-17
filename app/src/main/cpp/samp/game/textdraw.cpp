@@ -66,7 +66,7 @@ CTextDraw::CTextDraw(TEXT_DRAW_TRANSMIT* pTextDrawTransmit, const char* szText)
 // 0.3.7
 CTextDraw::~CTextDraw()
 {
-    if (m_TextDrawData.iTextureSlot >= 0 && m_TextDrawData.iTextureSlot < 200)
+    if (m_TextDrawData.iTextureSlot >= 0 && m_TextDrawData.iTextureSlot < 512)
     {
         DestroyTextDrawTexture(m_TextDrawData.iTextureSlot);
     }
@@ -255,7 +255,7 @@ void CTextDraw::DrawTextured()
             0.0f, 1.0f,
             1.0f, 1.0f };
 
-    if (m_TextDrawData.iTextureSlot < 0 || m_TextDrawData.iTextureSlot >= 200) {
+    if (m_TextDrawData.iTextureSlot < 0 || m_TextDrawData.iTextureSlot >= 512) {
         return;
     }
 
@@ -284,7 +284,7 @@ void CTextDraw::SetText(const char* szText)
 
     if (m_TextDrawData.dwStyle == 4)
     {
-        if (m_TextDrawData.iTextureSlot >= 0 && m_TextDrawData.iTextureSlot < 200)
+        if (m_TextDrawData.iTextureSlot >= 0 && m_TextDrawData.iTextureSlot < 512)
         {
             DestroyTextDrawTexture(m_TextDrawData.iTextureSlot);
             m_TextDrawData.iTextureSlot = -1;
@@ -315,7 +315,7 @@ void CTextDraw::LoadTexture()
         strncpy(texturename, szTexture + 1, 64);
         texturename[64] = '\0';
 
-        if (m_TextDrawData.iTextureSlot >= 0 && m_TextDrawData.iTextureSlot < 200)
+        if (m_TextDrawData.iTextureSlot >= 0 && m_TextDrawData.iTextureSlot < 512)
             TextDrawTexture[m_TextDrawData.iTextureSlot] = ::LoadFromTxdSlot(txdname, texturename);
     }
 }
@@ -333,7 +333,7 @@ void CTextDraw::RefreshCustomModel(int32_t serverModelId)
             if (endPtr != numStr && parsed > 0 && parsed <= 30000 &&
                 (serverModelId == -static_cast<int32_t>(parsed) || serverModelId == static_cast<int32_t>(parsed)))
             {
-                if (m_TextDrawData.iTextureSlot >= 0 && m_TextDrawData.iTextureSlot < 200)
+                if (m_TextDrawData.iTextureSlot >= 0 && m_TextDrawData.iTextureSlot < 512)
                 {
                     DestroyTextDrawTexture(m_TextDrawData.iTextureSlot);
                     m_TextDrawData.iTextureSlot = -1;
@@ -358,7 +358,7 @@ void CTextDraw::RefreshCustomModel(int32_t serverModelId)
 
         if (tdServerId == serverModelId)
         {
-            if (m_TextDrawData.iTextureSlot >= 0 && m_TextDrawData.iTextureSlot < 200)
+            if (m_TextDrawData.iTextureSlot >= 0 && m_TextDrawData.iTextureSlot < 512)
             {
                 DestroyTextDrawTexture(m_TextDrawData.iTextureSlot);
             }
@@ -417,7 +417,7 @@ void CTextDraw::SnapshotProcess()
     if (snapshot)
     {
         int slot = GetFreeTextDrawTextureSlot();
-        if (slot >= 0 && slot < 200)
+        if (slot >= 0 && slot < 512)
         {
             m_TextDrawData.iTextureSlot = slot;
             TextDrawTexture[slot] = snapshot;

@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -47,15 +48,19 @@ constexpr uint32_t kDownloadTimeoutMs       = 90000;
 constexpr uint32_t kBatchIdleGraceMs        = 2500;
 constexpr int      kMaxRetriesPerFile       = 3;
 constexpr int      kMaxEngineLoadsPerFrame  = 4;
+constexpr size_t   kMaxTxdCacheBytes        = VER_x32 ? (48u * 1024u * 1024u) : (160u * 1024u * 1024u);
 constexpr int32_t  kFallbackObjectModel     = 18631;
 constexpr int32_t  kFallbackPedModel        = 0;
 constexpr int32_t  kMinDynamicSlot          = 1000;
 constexpr int32_t  kMaxDynamicSlot          = 19999;
 
 constexpr uint32_t kRwIdStruct          = 0x0001;
+constexpr uint32_t kRwIdGeometry        = 0x000F;
 constexpr uint32_t kRwIdClump           = 0x0010;
 constexpr uint32_t kRwIdTextureNative   = 0x0015;
 constexpr uint32_t kRwIdTexDictionary   = 0x0016;
+constexpr uint32_t kRwIdGeometryList    = 0x001A;
+constexpr uint32_t kRwIdUvAnimDict      = 0x002B;
 constexpr uint32_t kRwIdColModel        = 0x0253F2FFu;
 constexpr uint32_t kRwIdNodeName        = 0x0253F2FEu;
 
@@ -109,6 +114,7 @@ struct FileTask
     FileState state = FileState::Pending;
     uint32_t requestSentTick = 0;
     int      retries = 0;
+    bool     crcVerified = false;
     std::string cachePath;
     std::vector<uint8_t> rakNetBuffer; // For direct RakNet transfer (arg == 1)
 };
@@ -148,7 +154,9 @@ struct HttpResult
 struct DecodedTxdCache
 {
     std::unordered_map<std::string, RwTexture*> textures; // lowercase name -> RwTexture* (ref owned by cache)
-    bool triedLoad = false;
+    size_t   estimatedBytes = 0;
+    uint64_t lastUsedSeq    = 0;
+    bool     triedLoad      = false;
 };
 
 std::string s_cacheDir;
@@ -168,6 +176,12 @@ std::unordered_map<FileKey, FileTask, FileKeyHash> s_files;
 std::deque<FileKey> s_downloadQueue;
 std::unordered_map<uint32_t, DecodedTxdCache> s_txdCache;
 std::unordered_map<uint32_t, CColModel*> s_colCache;
+size_t   s_totalTxdCacheBytes = 0;
+uint64_t s_txdUseSeq = 0;
+
+std::unordered_set<int32_t> s_requestedServerModels;
+std::deque<int32_t>         s_deferredLoadQueue;
+std::unordered_set<int32_t> s_deferredLoadSet;
 
 int32_t  s_expectedBatchCount = 0;
 int32_t  s_receivedBatchCount = 0;
@@ -180,6 +194,7 @@ std::mutex s_httpMutex;
 std::vector<HttpResult> s_httpResults;
 
 const std::unordered_map<std::string, RwTexture*>* s_activeTxdMap = nullptr;
+std::unordered_set<std::string>* s_activeMissCache = nullptr;
 RwTextureCallBackFind s_prevFindCallback = nullptr;
 
 std::string ToLowerAscii(const char* str)
@@ -473,15 +488,19 @@ bool DecodeDxtImage(const uint8_t* src, size_t srcLen, int width, int height, in
     return true;
 }
 
-int NextPow2Clamped(int v, int maxDim)
+int NearestPow2Clamped(int v, int maxDim)
 {
     if (v <= 1) return 1;
-    int p = 1;
-    while (p < v && p < maxDim)
+    if (v >= maxDim) return maxDim;
+    int lower = 1;
+    while ((lower << 1) <= v)
     {
-        p <<= 1;
+        lower <<= 1;
     }
-    return (p > maxDim) ? maxDim : p;
+    if (lower == v) return lower;
+    int upper = lower << 1;
+    if (upper > maxDim) return lower;
+    return (v - lower <= upper - v) ? lower : upper;
 }
 
 void ResampleRgba(const uint8_t* src, int srcW, int srcH, int dstW, int dstH, std::vector<uint8_t>& out)
@@ -553,8 +572,9 @@ RwImage* CreateRwImageFromRgbaBuf(const uint8_t* pixels, int w, int h)
 }
 
 RwTexture* CreateRwTextureFromRgba(const char* texName, const char* maskName, int width, int height,
-                                   const std::vector<uint8_t>& rgba, uint32_t filterFlags)
+                                   const std::vector<uint8_t>& rgba, uint32_t filterFlags, size_t& outEstBytes)
 {
+    outEstBytes = 0;
     if (!texName || !texName[0] || width <= 0 || height <= 0 || width > 4096 || height > 4096)
         return nullptr;
     if (rgba.size() < static_cast<size_t>(width) * static_cast<size_t>(height) * 4u)
@@ -565,8 +585,7 @@ RwTexture* CreateRwTextureFromRgba(const char* texName, const char* maskName, in
     int curH = height;
     std::vector<uint8_t> scaled;
 
-    // Cap texture size to avoid OOM on 32-bit 2GB devices.
-    constexpr int kMaxDim = VER_x32 ? 256 : 1024;
+    constexpr int kMaxDim = VER_x32 ? 256 : 512;
     while (curW > kMaxDim || curH > kMaxDim)
     {
         int nextW = std::max(1, curW / 2);
@@ -597,9 +616,9 @@ RwTexture* CreateRwTextureFromRgba(const char* texName, const char* maskName, in
         curH = nextH;
     }
 
-    // _rwOpenGLRasterSetImage copies raw dimensions without resampling; NPOT images overflow smaller rasters.
-    int pow2W = NextPow2Clamped(curW, kMaxDim);
-    int pow2H = NextPow2Clamped(curH, kMaxDim);
+    // _rwOpenGLRasterSetImage copies raw dimensions without resampling; snap NPOT images to nearest pow2.
+    int pow2W = NearestPow2Clamped(curW, kMaxDim);
+    int pow2H = NearestPow2Clamped(curH, kMaxDim);
     if (pow2W != curW || pow2H != curH)
     {
         std::vector<uint8_t> resampled;
@@ -678,13 +697,17 @@ RwTexture* CreateRwTextureFromRgba(const char* texName, const char* maskName, in
     RwTextureSetFilterMode(tex, static_cast<RwTextureFilterMode>(filterMode));
     RwTextureSetAddressingU(tex, static_cast<RwTextureAddressMode>(addrU));
     RwTextureSetAddressingV(tex, static_cast<RwTextureAddressMode>(addrV));
+
+    size_t bpp = (rd > 0 && rd <= 32) ? static_cast<size_t>((rd + 7) / 8) : 4u;
+    outEstBytes = static_cast<size_t>(rw) * static_cast<size_t>(rh) * bpp;
     return tex;
 }
 
-bool DecodePcTextureNative(const uint8_t* structData, size_t structSize, RwTexture*& outTex, std::string& outNameLower)
+bool DecodePcTextureNative(const uint8_t* structData, size_t structSize, RwTexture*& outTex, std::string& outNameLower, size_t& outEstBytes)
 {
     outTex = nullptr;
     outNameLower.clear();
+    outEstBytes = 0;
 
     if (structSize < 88) return false;
 
@@ -944,7 +967,7 @@ bool DecodePcTextureNative(const uint8_t* structData, size_t structSize, RwTextu
         }
     }
 
-    outTex = CreateRwTextureFromRgba(nameBuf, maskBuf, width, height, rgba, filterFlags);
+    outTex = CreateRwTextureFromRgba(nameBuf, maskBuf, width, height, rgba, filterFlags, outEstBytes);
     if (!outTex) return false;
 
     outNameLower = ToLowerAscii(nameBuf);
@@ -1010,9 +1033,43 @@ bool TryLoadMobileNativeTxd(const std::vector<uint8_t>& txdData, std::unordered_
     return !outMap.empty();
 }
 
+void EvictTxdCacheIfNeeded(uint32_t keepCrc)
+{
+    while (s_totalTxdCacheBytes > kMaxTxdCacheBytes)
+    {
+        auto victim = s_txdCache.end();
+        uint64_t oldestSeq = UINT64_MAX;
+        for (auto it = s_txdCache.begin(); it != s_txdCache.end(); ++it)
+        {
+            if (it->first == keepCrc) continue;
+            if (it->second.estimatedBytes == 0 && it->second.textures.empty()) continue;
+            if (it->second.lastUsedSeq < oldestSeq)
+            {
+                oldestSeq = it->second.lastUsedSeq;
+                victim = it;
+            }
+        }
+        if (victim == s_txdCache.end()) break;
+
+        for (auto& texKv : victim->second.textures)
+        {
+            if (texKv.second)
+                RwTextureDestroy(texKv.second);
+        }
+        if (s_totalTxdCacheBytes >= victim->second.estimatedBytes)
+            s_totalTxdCacheBytes -= victim->second.estimatedBytes;
+        else
+            s_totalTxdCacheBytes = 0;
+
+        FLog("0.3.DL: evicted TXD cache %08X (cacheBytes=%zu)", victim->first, s_totalTxdCacheBytes);
+        s_txdCache.erase(victim);
+    }
+}
+
 DecodedTxdCache& GetOrLoadTxdCache(uint32_t txdCrc, const std::string& txdPath)
 {
     auto& cache = s_txdCache[txdCrc];
+    cache.lastUsedSeq = ++s_txdUseSeq;
     if (cache.triedLoad) return cache;
     cache.triedLoad = true;
 
@@ -1034,6 +1091,7 @@ DecodedTxdCache& GetOrLoadTxdCache(uint32_t txdCrc, const std::string& txdPath)
     size_t pos = 12;
     size_t rootEnd = std::min(data.size(), static_cast<size_t>(12u) + static_cast<size_t>(rootSize));
     bool sawNonPcPlatform = false;
+    size_t decodedBytes = 0;
 
     while (pos + 12 <= rootEnd)
     {
@@ -1054,7 +1112,8 @@ DecodedTxdCache& GetOrLoadTxdCache(uint32_t txdCrc, const std::string& txdPath)
                 {
                     RwTexture* tex = nullptr;
                     std::string lowerName;
-                    if (DecodePcTextureNative(data.data() + subBody, subSize, tex, lowerName) && tex)
+                    size_t estBytes = 0;
+                    if (DecodePcTextureNative(data.data() + subBody, subSize, tex, lowerName, estBytes) && tex)
                     {
                         auto it = cache.textures.find(lowerName);
                         if (it != cache.textures.end())
@@ -1065,6 +1124,7 @@ DecodedTxdCache& GetOrLoadTxdCache(uint32_t txdCrc, const std::string& txdPath)
                         else
                         {
                             cache.textures.emplace(std::move(lowerName), tex);
+                            decodedBytes += estBytes;
                         }
                     }
                 }
@@ -1080,11 +1140,25 @@ DecodedTxdCache& GetOrLoadTxdCache(uint32_t txdCrc, const std::string& txdPath)
 
     if (cache.textures.empty() && sawNonPcPlatform)
     {
-        TryLoadMobileNativeTxd(data, cache.textures);
+        if (TryLoadMobileNativeTxd(data, cache.textures))
+        {
+            decodedBytes = data.size();
+        }
     }
 
-    FLog("0.3.DL: decoded TXD %08X -> %zu texture(s)", txdCrc, cache.textures.size());
-    return cache;
+    cache.estimatedBytes = decodedBytes;
+    s_totalTxdCacheBytes += decodedBytes;
+    EvictTxdCacheIfNeeded(txdCrc);
+
+    auto retIt = s_txdCache.find(txdCrc);
+    if (retIt != s_txdCache.end())
+    {
+        FLog("0.3.DL: decoded TXD %08X -> %zu texture(s), %zu KB (cache=%zu MB)",
+             txdCrc, retIt->second.textures.size(), retIt->second.estimatedBytes / 1024u,
+             s_totalTxdCacheBytes / (1024u * 1024u));
+        return retIt->second;
+    }
+    return s_txdCache[txdCrc];
 }
 
 RwTexture* LookupTextureInMap(const std::unordered_map<std::string, RwTexture*>& texMap, const char* rawName)
@@ -1127,7 +1201,10 @@ RwTexture* LookupTextureInMap(const std::unordered_map<std::string, RwTexture*>&
 
 RwTexture* CustomTextureFindCB(const RwChar* name)
 {
-    if (name && name[0] && s_activeTxdMap)
+    if (!name || !name[0])
+        return nullptr;
+
+    if (s_activeTxdMap)
     {
         RwTexture* found = LookupTextureInMap(*s_activeTxdMap, name);
         if (found)
@@ -1136,9 +1213,25 @@ RwTexture* CustomTextureFindCB(const RwChar* name)
             return found;
         }
     }
+
+    std::string lowerName;
+    if (s_activeMissCache)
+    {
+        lowerName = ToLowerAscii(name);
+        if (s_activeMissCache->find(lowerName) != s_activeMissCache->end())
+        {
+            return nullptr;
+        }
+    }
+
     if (s_prevFindCallback && s_prevFindCallback != &CustomTextureFindCB)
     {
-        return s_prevFindCallback(name);
+        RwTexture* fallback = s_prevFindCallback(name);
+        if (!fallback && s_activeMissCache)
+        {
+            s_activeMissCache->insert(std::move(lowerName));
+        }
+        return fallback;
     }
     return nullptr;
 }
@@ -1165,10 +1258,11 @@ struct ScopedCustomTextureFind
     bool installed = false;
     RwTextureCallBackFind savedPrev = nullptr;
     const std::unordered_map<std::string, RwTexture*>* savedMap = nullptr;
+    std::unordered_set<std::string>* savedMissCache = nullptr;
+    std::unordered_set<std::string> localMissCache;
 
     explicit ScopedCustomTextureFind(const std::unordered_map<std::string, RwTexture*>* texMap)
     {
-        if (!texMap || texMap->empty()) return;
         RwTextureCallBackFind prev = ResolveCurrentTextureFindCB();
         if (prev == &CustomTextureFindCB)
         {
@@ -1179,10 +1273,12 @@ struct ScopedCustomTextureFind
             FLog("0.3.DL: unable to resolve current RwTextureFindCallBack; skipping TXD hook");
             return;
         }
-        savedPrev = s_prevFindCallback;
-        savedMap  = s_activeTxdMap;
+        savedPrev      = s_prevFindCallback;
+        savedMap       = s_activeTxdMap;
+        savedMissCache = s_activeMissCache;
         s_prevFindCallback = prev;
-        s_activeTxdMap     = texMap;
+        s_activeTxdMap     = (texMap && !texMap->empty()) ? texMap : nullptr;
+        s_activeMissCache  = &localMissCache;
         RwTextureSetFindCallBack(&CustomTextureFindCB);
         installed = true;
     }
@@ -1194,6 +1290,7 @@ struct ScopedCustomTextureFind
             RwTextureSetFindCallBack(s_prevFindCallback);
             s_prevFindCallback = savedPrev;
             s_activeTxdMap     = savedMap;
+            s_activeMissCache  = savedMissCache;
         }
     }
 };
@@ -1669,8 +1766,39 @@ CColModel* ParseEmbeddedColChunk(const uint8_t* colData, size_t colLen, uint32_t
     const bool hasVolumes = (cd->m_nNumSpheres > 0 || cd->m_nNumBoxes > 0 || cd->m_nNumTriangles > 0);
     if (!hasVolumes)
     {
-        DestroyCachedColModel(col);
-        return nullptr;
+        const bool validBounds =
+            std::isfinite(col->m_boundSphere.m_fRadius) &&
+            col->m_boundSphere.m_fRadius > 0.001f &&
+            col->m_boundBox.m_vecMin.x <= col->m_boundBox.m_vecMax.x &&
+            col->m_boundBox.m_vecMin.y <= col->m_boundBox.m_vecMax.y &&
+            col->m_boundBox.m_vecMin.z <= col->m_boundBox.m_vecMax.z;
+        if (!validBounds)
+        {
+            DestroyCachedColModel(col);
+            return nullptr;
+        }
+
+        delete cd;
+        col->m_pColData = nullptr;
+        col->m_bHasCollisionVolumes = false;
+        if (col->m_boundBox.m_vecMax.x - col->m_boundBox.m_vecMin.x < 0.05f)
+        {
+            col->m_boundBox.m_vecMin.x -= 0.05f;
+            col->m_boundBox.m_vecMax.x += 0.05f;
+        }
+        if (col->m_boundBox.m_vecMax.y - col->m_boundBox.m_vecMin.y < 0.05f)
+        {
+            col->m_boundBox.m_vecMin.y -= 0.05f;
+            col->m_boundBox.m_vecMax.y += 0.05f;
+        }
+        if (col->m_boundBox.m_vecMax.z - col->m_boundBox.m_vecMin.z < 0.05f)
+        {
+            col->m_boundBox.m_vecMin.z -= 0.05f;
+            col->m_boundBox.m_vecMax.z += 0.05f;
+        }
+        FLog("0.3.DL: loaded bounds-only COL%c for dff=%08X (radius=%.2f)",
+             colVerChar, dffCrc, col->m_boundSphere.m_fRadius);
+        return col;
     }
 
     col->m_bHasCollisionVolumes = true;
@@ -1726,6 +1854,164 @@ CColModel* ParseEmbeddedColChunk(const uint8_t* colData, size_t colLen, uint32_t
     return col;
 }
 
+CColModel* BuildBoundsColFromDff(const uint8_t* dffData, size_t dffLen, uint32_t dffCrc)
+{
+    if (!dffData || dffLen < 24u) return nullptr;
+
+    bool initialized = false;
+    CVector bMin{ 0.0f, 0.0f, 0.0f };
+    CVector bMax{ 0.0f, 0.0f, 0.0f };
+
+    auto expandPt = [&](float x, float y, float z) {
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return;
+        if (!initialized)
+        {
+            bMin = CVector(x, y, z);
+            bMax = CVector(x, y, z);
+            initialized = true;
+            return;
+        }
+        if (x < bMin.x) bMin.x = x;
+        if (y < bMin.y) bMin.y = y;
+        if (z < bMin.z) bMin.z = z;
+        if (x > bMax.x) bMax.x = x;
+        if (y > bMax.y) bMax.y = y;
+        if (z > bMax.z) bMax.z = z;
+    };
+
+    auto scanGeomStruct = [&](const uint8_t* body, size_t len, uint32_t ver) {
+        if (len < 16u) return;
+        uint32_t flags    = ReadU32LE(body + 0);
+        uint32_t numTris  = ReadU32LE(body + 4);
+        uint32_t numVerts = ReadU32LE(body + 8);
+        uint32_t numMorph = ReadU32LE(body + 12);
+        if (numMorph == 0u || numVerts > 500000u || numTris > 500000u) return;
+
+        size_t off = 16u;
+        uint32_t rwVer = (ver & 0xFFFF0000u)
+            ? ((((ver >> 14) & 0x3FF00u) + 0x30000u) | ((ver >> 16) & 0x3Fu))
+            : (ver << 8);
+        if (rwVer < 0x34000u)
+            off += 12u;
+
+        if ((flags & 0x01000000u) == 0u)
+        {
+            if (flags & 0x00000008u)
+                off += static_cast<size_t>(numVerts) * 4u;
+            uint32_t numUv = (flags >> 16) & 0xFFu;
+            if (numUv == 0u)
+            {
+                if (flags & 0x80u) numUv = 2u;
+                else if (flags & 0x04u) numUv = 1u;
+            }
+            off += static_cast<size_t>(numUv) * static_cast<size_t>(numVerts) * 8u;
+            off += static_cast<size_t>(numTris) * 8u;
+        }
+
+        if (off + 24u > len) return;
+        float sx = ReadF32LE(body + off + 0);
+        float sy = ReadF32LE(body + off + 4);
+        float sz = ReadF32LE(body + off + 8);
+        float sr = ReadF32LE(body + off + 12);
+        uint32_t hasVerts = ReadU32LE(body + off + 16);
+        off += 24u;
+
+        if (hasVerts && numVerts > 0u && off + static_cast<size_t>(numVerts) * 12u <= len)
+        {
+            for (uint32_t i = 0; i < numVerts; ++i)
+            {
+                const uint8_t* vp = body + off + static_cast<size_t>(i) * 12u;
+                expandPt(ReadF32LE(vp + 0), ReadF32LE(vp + 4), ReadF32LE(vp + 8));
+            }
+        }
+        else if (std::isfinite(sr) && sr > 0.001f)
+        {
+            expandPt(sx - sr, sy - sr, sz - sr);
+            expandPt(sx + sr, sy + sr, sz + sr);
+        }
+    };
+
+    size_t pos = 0;
+    while (pos + 12u <= dffLen)
+    {
+        uint32_t id = ReadU32LE(dffData + pos + 0);
+        uint32_t sz = ReadU32LE(dffData + pos + 4);
+        if (sz > dffLen - pos - 12u) break;
+        if (id == kRwIdClump)
+        {
+            size_t p2 = pos + 12u;
+            size_t e2 = p2 + sz;
+            while (p2 + 12u <= e2)
+            {
+                uint32_t id2 = ReadU32LE(dffData + p2 + 0);
+                uint32_t sz2 = ReadU32LE(dffData + p2 + 4);
+                if (sz2 > e2 - p2 - 12u) break;
+                if (id2 == kRwIdGeometryList)
+                {
+                    size_t p3 = p2 + 12u;
+                    size_t e3 = p3 + sz2;
+                    while (p3 + 12u <= e3)
+                    {
+                        uint32_t id3 = ReadU32LE(dffData + p3 + 0);
+                        uint32_t sz3 = ReadU32LE(dffData + p3 + 4);
+                        if (sz3 > e3 - p3 - 12u) break;
+                        if (id3 == kRwIdGeometry)
+                        {
+                            size_t p4 = p3 + 12u;
+                            size_t e4 = p4 + sz3;
+                            while (p4 + 12u <= e4)
+                            {
+                                uint32_t id4  = ReadU32LE(dffData + p4 + 0);
+                                uint32_t sz4  = ReadU32LE(dffData + p4 + 4);
+                                uint32_t ver4 = ReadU32LE(dffData + p4 + 8);
+                                if (sz4 > e4 - p4 - 12u) break;
+                                if (id4 == kRwIdStruct)
+                                {
+                                    scanGeomStruct(dffData + p4 + 12u, sz4, ver4);
+                                    break;
+                                }
+                                p4 += 12u + sz4;
+                            }
+                        }
+                        p3 += 12u + sz3;
+                    }
+                }
+                p2 += 12u + sz2;
+            }
+            break;
+        }
+        pos += 12u + sz;
+    }
+
+    if (!initialized) return nullptr;
+
+    if (bMax.x - bMin.x < 0.05f) { bMin.x -= 0.05f; bMax.x += 0.05f; }
+    if (bMax.y - bMin.y < 0.05f) { bMin.y -= 0.05f; bMax.y += 0.05f; }
+    if (bMax.z - bMin.z < 0.05f) { bMin.z -= 0.05f; bMax.z += 0.05f; }
+
+    void* colMem = CMemoryMgr::Malloc(sizeof(CColModel));
+    if (!colMem) return nullptr;
+    memset(colMem, 0, sizeof(CColModel));
+    CColModel* col = ::new (colMem) CColModel();
+    col->m_pColData = nullptr;
+    col->m_bHasCollisionVolumes = false;
+    col->m_bIsSingleColDataAlloc = false;
+    col->m_bIsActive = true;
+    col->m_nColSlot = 0;
+    col->m_boundBox.m_vecMin = bMin;
+    col->m_boundBox.m_vecMax = bMax;
+    CVector center{ (bMin.x + bMax.x) * 0.5f, (bMin.y + bMax.y) * 0.5f, (bMin.z + bMax.z) * 0.5f };
+    float dx = bMax.x - center.x;
+    float dy = bMax.y - center.y;
+    float dz = bMax.z - center.z;
+    col->m_boundSphere.m_vecCenter = center;
+    col->m_boundSphere.m_fRadius = std::max(0.25f, std::sqrt(dx * dx + dy * dy + dz * dz));
+
+    FLog("0.3.DL: built mesh-bounds COL for non-COL dff=%08X (radius=%.2f)",
+         dffCrc, col->m_boundSphere.m_fRadius);
+    return col;
+}
+
 CColModel* GetOrLoadEmbeddedCol(uint32_t dffCrc, const uint8_t* dffData, size_t dffLen)
 {
     auto it = s_colCache.find(dffCrc);
@@ -1738,6 +2024,10 @@ CColModel* GetOrLoadEmbeddedCol(uint32_t dffCrc, const uint8_t* dffData, size_t 
     if (FindEmbeddedColChunk(dffData, dffLen, 0, colPayload, colLen))
     {
         parsed = ParseEmbeddedColChunk(colPayload, colLen, dffCrc);
+    }
+    if (!parsed)
+    {
+        parsed = BuildBoundsColFromDff(dffData, dffLen, dffCrc);
     }
     s_colCache.emplace(dffCrc, parsed);
     return parsed;
@@ -1853,13 +2143,95 @@ int32_t AllocateInternalSlot(uint8_t modelType, bool& outReusedExistingInfo)
     return -1;
 }
 
-bool LoadCustomModelIntoEngine(CustomModelEntry& entry)
+struct DirectFileLoaderSyms
+{
+    using FnStreamOpen  = RwStream* (*)(RwStreamType, RwStreamAccessType, const void*);
+    using FnStreamClose = RwBool (*)(RwStream*, void*);
+    using FnLoadAtomic  = bool (*)(RwStream*, uint32_t);
+    using FnLoadClump   = bool (*)(RwStream*, uint32_t);
+    using FnPushTxd     = void (*)();
+    using FnPopTxd      = void (*)();
+    using FnSetTxd      = void (*)(int32_t, const char*);
+
+    bool resolved = false;
+    bool available = false;
+    FnStreamOpen  streamOpen  = nullptr;
+    FnStreamClose streamClose = nullptr;
+    FnLoadAtomic  loadAtomic  = nullptr;
+    FnLoadClump   loadClump   = nullptr;
+    FnPushTxd     pushTxd     = nullptr;
+    FnPopTxd      popTxd      = nullptr;
+    FnSetTxd      setTxd      = nullptr;
+};
+
+DirectFileLoaderSyms s_directLoader;
+
+const DirectFileLoaderSyms& GetDirectFileLoader()
+{
+    if (!s_directLoader.resolved && CHook::lib)
+    {
+        s_directLoader.resolved    = true;
+        s_directLoader.streamOpen  = reinterpret_cast<DirectFileLoaderSyms::FnStreamOpen>(dlsym(CHook::lib, "_Z12RwStreamOpen12RwStreamType18RwStreamAccessTypePKv"));
+        s_directLoader.streamClose = reinterpret_cast<DirectFileLoaderSyms::FnStreamClose>(dlsym(CHook::lib, "_Z13RwStreamCloseP8RwStreamPv"));
+        s_directLoader.loadAtomic  = reinterpret_cast<DirectFileLoaderSyms::FnLoadAtomic>(dlsym(CHook::lib, "_ZN11CFileLoader14LoadAtomicFileEP8RwStreamj"));
+        s_directLoader.loadClump   = reinterpret_cast<DirectFileLoaderSyms::FnLoadClump>(dlsym(CHook::lib, "_ZN11CFileLoader13LoadClumpFileEP8RwStreamj"));
+        s_directLoader.pushTxd     = reinterpret_cast<DirectFileLoaderSyms::FnPushTxd>(dlsym(CHook::lib, "_ZN9CTxdStore14PushCurrentTxdEv"));
+        s_directLoader.popTxd      = reinterpret_cast<DirectFileLoaderSyms::FnPopTxd>(dlsym(CHook::lib, "_ZN9CTxdStore13PopCurrentTxdEv"));
+        s_directLoader.setTxd      = reinterpret_cast<DirectFileLoaderSyms::FnSetTxd>(dlsym(CHook::lib, "_ZN9CTxdStore13SetCurrentTxdEiPKc"));
+        s_directLoader.available   =
+            s_directLoader.streamOpen && s_directLoader.streamClose &&
+            s_directLoader.loadAtomic && s_directLoader.loadClump &&
+            s_directLoader.pushTxd && s_directLoader.popTxd && s_directLoader.setTxd;
+        FLog("0.3.DL: direct CFileLoader %s", s_directLoader.available ? "enabled" : "unavailable (using ConvertBufferToObject fallback)");
+    }
+    return s_directLoader;
+}
+
+void QueueDeferredLoad(int32_t serverModelId)
+{
+    if (s_deferredLoadSet.insert(serverModelId).second)
+    {
+        s_deferredLoadQueue.push_back(serverModelId);
+    }
+}
+
+bool TryHealCorruptFastFile(FileTask& task)
+{
+    if (task.crcVerified)
+        return false;
+
+    uint32_t actualCrc = 0;
+    uint32_t actualSize = 0;
+    bool ok = CCustomModels::CalcFileCrc32(task.cachePath, actualCrc, actualSize) &&
+              actualCrc == task.crc &&
+              (task.expectedSize == 0 || actualSize == task.expectedSize);
+    task.crcVerified = true;
+    if (ok)
+        return false;
+
+    FLog("0.3.DL: detected corrupt cached %s CRC=%08X (actual=%08X), re-queueing download",
+         (task.type == CCustomModels::FILE_TYPE_TXD) ? "TXD" : "DFF", task.crc, actualCrc);
+    remove(task.cachePath.c_str());
+    if (task.retries < kMaxRetriesPerFile)
+    {
+        task.retries++;
+        task.state = FileState::Pending;
+        s_downloadQueue.push_back(FileKey{ task.type, task.crc });
+        return true;
+    }
+    task.state = FileState::Failed;
+    return false;
+}
+
+bool LoadCustomModelIntoEngine(CustomModelEntry& entry, bool refreshWorld)
 {
     if (entry.loadState == ModelLoadState::Loaded)
         return true;
 
-    // Avoid interfering with an active GTA SA big-model streaming read
-    if (CStreaming::ms_bLoadingBigModel)
+    const DirectFileLoaderSyms& loader = GetDirectFileLoader();
+
+    // Only need to wait on big-model streaming when falling back to ConvertBufferToObject
+    if (!loader.available && CStreaming::ms_bLoadingBigModel)
         return false;
 
     auto dffIt = s_files.find(FileKey{ CCustomModels::FILE_TYPE_DFF, entry.dffCrc });
@@ -1873,6 +2245,11 @@ bool LoadCustomModelIntoEngine(CustomModelEntry& entry)
     if (!ReadWholeFile(dffIt->second.cachePath, dffBytes, kMaxModelFileSizeBytes) || dffBytes.size() < 12)
     {
         FLog("0.3.DL: DFF unreadable for model %d (crc %08X)", entry.newId, entry.dffCrc);
+        if (TryHealCorruptFastFile(dffIt->second))
+        {
+            entry.loadState = ModelLoadState::WaitingFiles;
+            return false;
+        }
         entry.loadState = ModelLoadState::Failed;
         return false;
     }
@@ -1881,6 +2258,11 @@ bool LoadCustomModelIntoEngine(CustomModelEntry& entry)
     {
         uint32_t dffRootId = ReadU32LE(dffBytes.data() + 0);
         FLog("0.3.DL: invalid DFF (no CLUMP chunk, root=0x%X) for serverId=%d (crc %08X)", dffRootId, entry.newId, entry.dffCrc);
+        if (TryHealCorruptFastFile(dffIt->second))
+        {
+            entry.loadState = ModelLoadState::WaitingFiles;
+            return false;
+        }
         entry.loadState = ModelLoadState::Failed;
         return false;
     }
@@ -1890,9 +2272,13 @@ bool LoadCustomModelIntoEngine(CustomModelEntry& entry)
 
     SanitizeDffNodeNamesInPlace(dffBytes, entry.dffCrc);
 
-    size_t paddedSize = ((dffBytes.size() + STREAMING_SECTOR_SIZE - 1u) / STREAMING_SECTOR_SIZE) * STREAMING_SECTOR_SIZE;
-    if (paddedSize == 0) paddedSize = STREAMING_SECTOR_SIZE;
-    dffBytes.resize(paddedSize, 0);
+    const size_t rawDffLen = dffBytes.size();
+    if (!loader.available)
+    {
+        size_t paddedSize = ((rawDffLen + STREAMING_SECTOR_SIZE - 1u) / STREAMING_SECTOR_SIZE) * STREAMING_SECTOR_SIZE;
+        if (paddedSize == 0) paddedSize = STREAMING_SECTOR_SIZE;
+        dffBytes.resize(paddedSize, 0);
+    }
 
     const std::unordered_map<std::string, RwTexture*>* texMap = nullptr;
     if (entry.txdCrc != 0)
@@ -1901,6 +2287,15 @@ bool LoadCustomModelIntoEngine(CustomModelEntry& entry)
         if (txdIt != s_files.end() && txdIt->second.state == FileState::Ready)
         {
             DecodedTxdCache& txd = GetOrLoadTxdCache(entry.txdCrc, txdIt->second.cachePath);
+            if (txd.textures.empty() && !txdIt->second.crcVerified)
+            {
+                if (TryHealCorruptFastFile(txdIt->second))
+                {
+                    s_txdCache.erase(entry.txdCrc);
+                    entry.loadState = ModelLoadState::WaitingFiles;
+                    return false;
+                }
+            }
             if (!txd.textures.empty())
                 texMap = &txd.textures;
         }
@@ -1965,7 +2360,8 @@ bool LoadCustomModelIntoEngine(CustomModelEntry& entry)
         }
 
         CPedModelInfo* basePed = baseMi->AsPedModelInfoPtr();
-        pedMi->m_nTxdIndex         = (basePed->m_nTxdIndex >= 0 && basePed->m_nTxdIndex < TOTAL_TXD_MODEL_IDS) ? basePed->m_nTxdIndex : 0;
+        // Always bind custom models to slot 0 (generic TXD, permanently loaded) so vanilla TXD state is never touched.
+        pedMi->m_nTxdIndex         = 0;
         pedMi->m_nAlpha            = 255;
         // Clear collision-ownership bits so DeleteRwObject won't free borrowed m_pColModel.
         pedMi->m_nFlags            = basePed->m_nFlags & static_cast<uint16_t>(~((1u << 0) | (1u << 5) | (1u << 11)));
@@ -2044,7 +2440,7 @@ bool LoadCustomModelIntoEngine(CustomModelEntry& entry)
             objMi->DeleteRwObject();
         }
 
-        objMi->m_nTxdIndex     = (baseMi && baseMi->m_nTxdIndex >= 0 && baseMi->m_nTxdIndex < TOTAL_TXD_MODEL_IDS) ? baseMi->m_nTxdIndex : 0;
+        objMi->m_nTxdIndex     = 0;
         objMi->m_nAlpha        = 255;
         // Keep only atomic render flags (0x005E); strip LOD and collision-ownership bits.
         if (baseMi && baseMi->GetModelType() == MODEL_INFO_ATOMIC)
@@ -2064,12 +2460,7 @@ bool LoadCustomModelIntoEngine(CustomModelEntry& entry)
         mi = objMi;
     }
 
-    // ConvertBufferToObject aborts if the model's TXD slot isn't marked loaded.
-    if (mi->m_nTxdIndex < 0 || mi->m_nTxdIndex >= TOTAL_TXD_MODEL_IDS)
-    {
-        mi->m_nTxdIndex = 0;
-    }
-    CStreaming::GetInfo(TXDToModelId(mi->m_nTxdIndex)).m_nLoadState = LOADSTATE_LOADED;
+    mi->m_nTxdIndex = 0;
 
     CStreamingInfo& info = CStreaming::GetInfo(slot);
     if (info.InList())
@@ -2081,18 +2472,42 @@ bool LoadCustomModelIntoEngine(CustomModelEntry& entry)
     info.m_nNextIndexOnCd = -1;
     info.m_nImgId         = 0;
     info.m_nCdPosn        = 0;
-    info.m_nCdSize        = static_cast<uint32>(paddedSize / STREAMING_SECTOR_SIZE);
+    info.m_nCdSize        = static_cast<uint32>((rawDffLen + STREAMING_SECTOR_SIZE - 1u) / STREAMING_SECTOR_SIZE);
     info.m_nFlags         = STREAMING_KEEP_IN_MEMORY | STREAMING_GAME_REQUIRED | STREAMING_MISSION_REQUIRED;
     info.m_nLoadState     = LOADSTATE_NOT_LOADED;
 
     bool converted = false;
-    // Exclude permanent custom DFFs from ms_memoryUsed so map streaming isn't starved.
-    const size_t streamingMemUsedBefore = CStreaming::ms_memoryUsed;
+    if (loader.available)
     {
-        ScopedCustomTextureFind texGuard(texMap);
-        converted = CStreaming::ConvertBufferToObject(dffBytes.data(), slot);
+        RwMemory mem{};
+        mem.start  = dffBytes.data();
+        mem.length = static_cast<RwUInt32>(rawDffLen);
+        RwStream* stream = loader.streamOpen(rwSTREAMMEMORY, rwSTREAMREAD, &mem);
+        if (stream)
+        {
+            loader.pushTxd();
+            loader.setTxd(0, nullptr);
+            {
+                ScopedCustomTextureFind texGuard(texMap);
+                if (entry.type == CCustomModels::MODEL_TYPE_CHAR)
+                    converted = loader.loadClump(stream, static_cast<uint32_t>(slot));
+                else
+                    converted = loader.loadAtomic(stream, static_cast<uint32_t>(slot));
+            }
+            loader.popTxd();
+            loader.streamClose(stream, nullptr);
+        }
     }
-    CStreaming::ms_memoryUsed = streamingMemUsedBefore;
+    else
+    {
+        CStreaming::GetInfo(TXDToModelId(0)).m_nLoadState = LOADSTATE_LOADED;
+        const size_t streamingMemUsedBefore = CStreaming::ms_memoryUsed;
+        {
+            ScopedCustomTextureFind texGuard(texMap);
+            converted = CStreaming::ConvertBufferToObject(dffBytes.data(), slot);
+        }
+        CStreaming::ms_memoryUsed = streamingMemUsedBefore;
+    }
 
     if (info.InList())
     {
@@ -2101,8 +2516,8 @@ bool LoadCustomModelIntoEngine(CustomModelEntry& entry)
 
     if (!converted || !mi->m_pRwObject)
     {
-        FLog("0.3.DL: ConvertBufferToObject failed for serverId=%d (slot=%d, type=%u, base=%d, txdIdx=%d, dff=%08X[%zu], conv=%d, rw=%p, state=%d)",
-             entry.newId, slot, entry.type, entry.baseId, mi->m_nTxdIndex, entry.dffCrc, dffBytes.size(),
+        FLog("0.3.DL: DFF load failed for serverId=%d (slot=%d, type=%u, base=%d, direct=%d, dff=%08X[%zu], conv=%d, rw=%p, state=%d)",
+             entry.newId, slot, entry.type, entry.baseId, loader.available ? 1 : 0, entry.dffCrc, rawDffLen,
              converted ? 1 : 0, mi->m_pRwObject, static_cast<int>(info.m_nLoadState));
         if (mi->m_pRwObject)
         {
@@ -2116,14 +2531,19 @@ bool LoadCustomModelIntoEngine(CustomModelEntry& entry)
         else
             s_reusableObjSlots.push_back(slot);
         entry.internalSlot = -1;
+        if (TryHealCorruptFastFile(dffIt->second))
+        {
+            entry.loadState = ModelLoadState::WaitingFiles;
+            return false;
+        }
         entry.loadState = ModelLoadState::Failed;
         return false;
     }
 
-    // LoadAtomicFile skips embedded 0x0253F2FF collision chunks; load it before falling back.
+    // LoadAtomicFile skips embedded 0x0253F2FF collision chunks; load embedded COL or compute mesh bounds.
     if (entry.type == CCustomModels::MODEL_TYPE_SIMPLE && mi->m_pColModel == nullptr)
     {
-        CColModel* embeddedCol = GetOrLoadEmbeddedCol(entry.dffCrc, dffBytes.data(), dffBytes.size());
+        CColModel* embeddedCol = GetOrLoadEmbeddedCol(entry.dffCrc, dffBytes.data(), rawDffLen);
         if (embeddedCol)
         {
             mi->m_pColModel = embeddedCol;
@@ -2164,8 +2584,37 @@ bool LoadCustomModelIntoEngine(CustomModelEntry& entry)
     FLog("0.3.DL: loaded model serverId=%d -> slot=%d (type=%u, vw=%d, base=%d, dff=%08X, txd=%08X)",
          entry.newId, slot, entry.type, entry.virtualWorld, entry.baseId, entry.dffCrc, entry.txdCrc);
 
-    RefreshWorldEntitiesForModel(entry.newId);
+    if (refreshWorld)
+    {
+        RefreshWorldEntitiesForModel(entry.newId);
+    }
     return true;
+}
+
+bool VerifyCachedRwFileFast(const std::string& path, uint8_t fileType, uint32_t expectedSize)
+{
+    if (expectedSize < 12u || expectedSize > kMaxModelFileSizeBytes)
+        return false;
+
+    struct stat st{};
+    if (stat(path.c_str(), &st) != 0 || static_cast<uint64_t>(st.st_size) != static_cast<uint64_t>(expectedSize))
+        return false;
+
+    FILE* fp = fopen(path.c_str(), "rb");
+    if (!fp) return false;
+    uint8_t hdr[12];
+    bool ok = (fread(hdr, 1, sizeof(hdr), fp) == sizeof(hdr));
+    fclose(fp);
+    if (!ok) return false;
+
+    uint32_t chunkId   = ReadU32LE(hdr + 0);
+    uint32_t chunkSize = ReadU32LE(hdr + 4);
+    if (chunkSize == 0u || static_cast<size_t>(chunkSize) + 12u > expectedSize)
+        return false;
+
+    if (fileType == CCustomModels::FILE_TYPE_TXD)
+        return chunkId == kRwIdTexDictionary;
+    return chunkId == kRwIdClump || chunkId == kRwIdUvAnimDict;
 }
 
 void EnqueueFileIfNeeded(uint8_t fileType, uint32_t crc, uint32_t expectedSize)
@@ -2187,13 +2636,23 @@ void EnqueueFileIfNeeded(uint8_t fileType, uint32_t crc, uint32_t expectedSize)
     task.expectedSize = expectedSize;
     task.cachePath    = BuildCachePath(fileType, crc);
 
+    // Fast-path for canonical CRC-named cache files to avoid blocking connect on 400+ synchronous CRC32 reads.
+    if (expectedSize > 0 && VerifyCachedRwFileFast(task.cachePath, fileType, expectedSize))
+    {
+        task.state       = FileState::Ready;
+        task.crcVerified = false;
+        s_files.emplace(key, std::move(task));
+        return;
+    }
+
     uint32_t diskCrc = 0;
     uint32_t diskSize = 0;
     if (CCustomModels::CalcFileCrc32(task.cachePath, diskCrc, diskSize) &&
         diskCrc == crc &&
         (expectedSize == 0 || diskSize == expectedSize))
     {
-        task.state = FileState::Ready;
+        task.state       = FileState::Ready;
+        task.crcVerified = true;
         s_files.emplace(key, std::move(task));
         return;
     }
@@ -2214,7 +2673,8 @@ void EnqueueFileIfNeeded(uint8_t fileType, uint32_t crc, uint32_t expectedSize)
             {
                 task.cachePath = altPath;
             }
-            task.state = FileState::Ready;
+            task.state       = FileState::Ready;
+            task.crcVerified = true;
             s_files.emplace(key, std::move(task));
             return;
         }
@@ -2269,6 +2729,10 @@ void UpdateWaitingModelsForFile(uint8_t fileType, uint32_t crc)
             if (dffDone && txdDone)
             {
                 m.loadState = dffOk ? ModelLoadState::ReadyToLoad : ModelLoadState::Failed;
+                if (dffOk && s_requestedServerModels.find(m.newId) != s_requestedServerModels.end())
+                {
+                    QueueDeferredLoad(m.newId);
+                }
             }
         }
     }
@@ -2312,15 +2776,14 @@ size_t CountIncompleteFiles()
     return pending;
 }
 
-size_t CountModelsPendingLoad()
+size_t CountWaitingFileModels()
 {
     size_t count = 0;
     for (const auto& kv : s_modelsByServerId)
     {
         for (const auto& m : kv.second)
         {
-            if (m.loadState == ModelLoadState::ReadyToLoad ||
-                m.loadState == ModelLoadState::WaitingFiles)
+            if (m.loadState == ModelLoadState::WaitingFiles)
                 ++count;
         }
     }
@@ -2357,7 +2820,7 @@ void SendFinishedDownloadingRpc(RakClientInterface* pRakClient)
     s_finishedSent = true;
     s_batchActive = false;
 
-    size_t loadedCount = 0;
+    size_t readyCount = 0;
     size_t failedCount = 0;
     size_t failedFiles = 0;
     for (const auto& kv : s_files)
@@ -2368,23 +2831,23 @@ void SendFinishedDownloadingRpc(RakClientInterface* pRakClient)
     {
         for (const auto& m : kv.second)
         {
-            if (m.loadState == ModelLoadState::Loaded) ++loadedCount;
+            if (m.loadState == ModelLoadState::Loaded || m.loadState == ModelLoadState::ReadyToLoad) ++readyCount;
             else if (m.loadState == ModelLoadState::Failed) ++failedCount;
         }
     }
 
-    FLog("0.3.DL: sent FinishedDownloading (loaded=%zu, failedModels=%zu, failedFiles=%zu)",
-         loadedCount, failedCount, failedFiles);
-    if (pUI && pUI->chat() && (loadedCount > 0 || failedCount > 0))
+    FLog("0.3.DL: sent FinishedDownloading (ready=%zu, failedModels=%zu, failedFiles=%zu)",
+         readyCount, failedCount, failedFiles);
+    if (pUI && pUI->chat() && (readyCount > 0 || failedCount > 0))
     {
         if (failedCount > 0)
         {
-            pUI->chat()->addDebugMessage("{88CCFF}[0.3.DL] Custom models ready: %zu loaded (%zu fallback)",
-                                         loadedCount, failedCount);
+            pUI->chat()->addDebugMessage("{88CCFF}[0.3.DL] Custom models ready: %zu (%zu fallback)",
+                                         readyCount, failedCount);
         }
         else
         {
-            pUI->chat()->addDebugMessage("{88CCFF}[0.3.DL] Custom models ready: %zu loaded", loadedCount);
+            pUI->chat()->addDebugMessage("{88CCFF}[0.3.DL] Custom models ready: %zu", readyCount);
         }
     }
 }
@@ -2397,6 +2860,7 @@ void FinalizeFileTask(FileTask& task, bool ok)
     if (ok)
     {
         task.state = FileState::Ready;
+        task.crcVerified = true;
         FLog("0.3.DL: cached %s CRC=%08X",
              (task.type == CCustomModels::FILE_TYPE_TXD) ? "TXD" : "DFF",
              task.crc);
@@ -2606,11 +3070,16 @@ void CCustomModels::Reset()
         }
     }
     s_txdCache.clear();
+    s_totalTxdCacheBytes = 0;
+    s_txdUseSeq = 0;
 
     s_modelsByServerId.clear();
     s_slotOwner.clear();
     s_files.clear();
     s_downloadQueue.clear();
+    s_requestedServerModels.clear();
+    s_deferredLoadQueue.clear();
+    s_deferredLoadSet.clear();
 
     {
         std::lock_guard<std::mutex> lock(s_httpMutex);
@@ -2962,18 +3431,26 @@ void CCustomModels::Process(RakClientInterface* pRakClient)
     }
 
     int loadedThisFrame = 0;
-    for (auto& kv : s_modelsByServerId)
+    while (loadedThisFrame < kMaxEngineLoadsPerFrame && !s_deferredLoadQueue.empty())
     {
-        if (loadedThisFrame >= kMaxEngineLoadsPerFrame) break;
-        for (CustomModelEntry& entry : kv.second)
+        int32_t serverId = s_deferredLoadQueue.front();
+        s_deferredLoadQueue.pop_front();
+        s_deferredLoadSet.erase(serverId);
+
+        CustomModelEntry* entry = FindActiveModelEntry(serverId);
+        if (!entry || entry->loadState != ModelLoadState::ReadyToLoad)
+            continue;
+
+        if (!LoadCustomModelIntoEngine(*entry, true))
         {
-            if (loadedThisFrame >= kMaxEngineLoadsPerFrame) break;
-            if (entry.loadState == ModelLoadState::ReadyToLoad)
+            if (entry->loadState == ModelLoadState::ReadyToLoad)
             {
-                LoadCustomModelIntoEngine(entry);
-                ++loadedThisFrame;
+                // Still busy (e.g. big-model streaming fallback); retry next frame
+                QueueDeferredLoad(serverId);
+                break;
             }
         }
+        ++loadedThisFrame;
     }
 
     if (s_batchActive && !s_finishedSent && pRakClient)
@@ -2987,7 +3464,7 @@ void CCustomModels::Process(RakClientInterface* pRakClient)
         if (batchAnnouncementsComplete &&
             s_downloadQueue.empty() &&
             CountActiveDownloads() == 0 &&
-            CountModelsPendingLoad() == 0)
+            CountWaitingFileModels() == 0)
         {
             SendFinishedDownloadingRpc(pRakClient);
         }
@@ -2999,9 +3476,19 @@ int32_t CCustomModels::ResolveModelId(int32_t serverModelId)
     if (serverModelId >= 0 && serverModelId < TOTAL_DFF_MODEL_IDS)
         return serverModelId;
 
-    const CustomModelEntry* entry = FindActiveModelEntry(serverModelId);
+    CustomModelEntry* entry = FindActiveModelEntry(serverModelId);
     if (!entry)
         return serverModelId;
+
+    s_requestedServerModels.insert(serverModelId);
+
+    if (entry->loadState == ModelLoadState::ReadyToLoad)
+    {
+        if (!LoadCustomModelIntoEngine(*entry, false) && entry->loadState == ModelLoadState::ReadyToLoad)
+        {
+            QueueDeferredLoad(serverModelId);
+        }
+    }
 
     if (entry->loadState == ModelLoadState::Loaded &&
         entry->internalSlot >= 0 &&
@@ -3027,9 +3514,19 @@ int32_t CCustomModels::ResolvePedModelId(int32_t serverModelId)
     if (serverModelId >= 0 && serverModelId < TOTAL_DFF_MODEL_IDS)
         return serverModelId;
 
-    const CustomModelEntry* entry = FindActiveModelEntry(serverModelId);
+    CustomModelEntry* entry = FindActiveModelEntry(serverModelId);
     if (entry && entry->type == MODEL_TYPE_CHAR)
     {
+        s_requestedServerModels.insert(serverModelId);
+
+        if (entry->loadState == ModelLoadState::ReadyToLoad)
+        {
+            if (!LoadCustomModelIntoEngine(*entry, false) && entry->loadState == ModelLoadState::ReadyToLoad)
+            {
+                QueueDeferredLoad(serverModelId);
+            }
+        }
+
         if (entry->loadState == ModelLoadState::Loaded &&
             entry->internalSlot >= 0 &&
             entry->internalSlot < TOTAL_DFF_MODEL_IDS)
@@ -3105,7 +3602,7 @@ bool CCustomModels::EnsureSlotLoaded(int32_t internalSlot)
 
     // Reload from local disk cache if RW object was somehow evicted
     ownerEntry->loadState = ModelLoadState::ReadyToLoad;
-    return LoadCustomModelIntoEngine(*ownerEntry);
+    return LoadCustomModelIntoEngine(*ownerEntry, false);
 }
 
 RwTexture* CCustomModels::FindCustomTexture(int32_t modelId, const char* txdName, const char* textureName)
@@ -3162,6 +3659,7 @@ RwTexture* CCustomModels::FindCustomTexture(int32_t modelId, const char* txdName
     {
         if (RwTexture* tex = LookupTextureInMap(kv.second.textures, textureName))
         {
+            kv.second.lastUsedSeq = ++s_txdUseSeq;
             RwTextureAddRef(tex);
             return tex;
         }

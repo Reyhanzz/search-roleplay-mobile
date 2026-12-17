@@ -23,17 +23,17 @@ public:
 
     CObject *GetObjectFromGtaPtr(CEntityGTA *pGtaObject)
     {
-        uint16_t x=1;
+        uint16_t x = 0;
 
-        while(x!=MAX_OBJECTS)
+        while (x < MAX_OBJECTS)
         {
-            if(m_pObjects[x])
-                if(pGtaObject == m_pObjects[x]->m_pEntity) return m_pObjects[x];
+            if (m_bObjectSlotState[x] && m_pObjects[x])
+                if (pGtaObject == m_pObjects[x]->m_pEntity) return m_pObjects[x];
 
             x++;
         }
 
-        return 0;
+        return nullptr;
     }
 
 	OBJECTID FindIDFromGtaPtr(CPhysical* pGtaObject);

@@ -1,14 +1,17 @@
 {
   "schema_version": 1,
   "apk": {
-    "version": "1.0.20",
-    "version_code": 120,
+    "version": "1.0.21",
+    "version_code": 121,
     "mandatory": true,
     "download_url": "https://github.com/Reyhanzz/search-roleplay-mobile/releases/latest/download/SearchRoleplayMobile.apk",
     "sha256": "",
     "changelog": [
-      "Fixed 0.3.DL embedded DFF collision loading (0x0253F2FF COLL/COL2/COL3/COL4) so custom buildings and interiors such as City Hall and Char Select have full solid collision",
-      "Protected custom 0.3.DL model slots in CStreaming::RemoveModelIfNoRefs so streaming flags are not stripped after SetModelIndex or CreatePedSnapShot"
+      "Switched 0.3.DL custom models to on-demand engine loading with bounded LRU TXD cache and non-upscaling texture scaling to eliminate connect OOM crashes and missing textures",
+      "Loaded custom DFFs directly via CFileLoader::LoadAtomicFile/LoadClumpFile on slot 0 TXD so unloaded base TXDs no longer abort custom model loading",
+      "Added non-blocking fast cache verification, per-load missing-texture cache for high-material skins, and accurate bounds-only/mesh-bounds collision for non-solid and non-COL objects",
+      "Fixed ObjectID 0 lookup, object pool bounds, ARM64 CObject::ApplyMoveSpeed crash, RenderTarget snapshot leak/null-deref crashes, custom pickup loading, and expanded TextDraw texture slots to 512",
+      "Updated 0.3.DL Model Cache to cache-v3 with all 400 live server models"
     ]
   },
   "remote_config": {
@@ -19,14 +22,14 @@
     "android_data_url": "https://drive.google.com/file/d/1Ayv5SVww8AS_2PrG9popALZLexgXn9ZJ/view?usp=drive_link",
     "model_cache": {
       "enabled": true,
-      "version": "2",
+      "version": "3",
       "manifest_url": "https://raw.githubusercontent.com/Reyhanzz/search-roleplay-launcher/main/cache_manifest.json",
-      "fallback_manifest_url": "https://github.com/Reyhanzz/search-roleplay-launcher/releases/download/cache-v2/cache_manifest.json",
-      "zip_url": "https://github.com/Reyhanzz/search-roleplay-launcher/releases/download/cache-v2/SearchRP_ModelCache.zip",
-      "zip_sha256": "b896bf329913b254e427ddeb61b0a25d7d0d9d1d7211c3da0a01772cb5a672cd",
-      "zip_size": 95994697,
-      "file_count": 338,
-      "total_bytes": 391541311
+      "fallback_manifest_url": "https://github.com/Reyhanzz/search-roleplay-launcher/releases/download/cache-v3/cache_manifest.json",
+      "zip_url": "https://github.com/Reyhanzz/search-roleplay-launcher/releases/download/cache-v3/SearchRP_ModelCache.zip",
+      "zip_sha256": "62ecb38e653fc5880d563e259c45f76b2ed71bff6cff3c7c71290168f746951d",
+      "zip_size": 105640981,
+      "file_count": 400,
+      "total_bytes": 416424875
     },
     "announcement": {
       "enabled": false,

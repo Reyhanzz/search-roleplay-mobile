@@ -5,6 +5,7 @@
 #include "../vendor/armhook/patch.h"
 #include "game.h"
 #include "../net/netgame.h"
+#include "../net/custommodels.h"
 #include "../gui/gui.h"
 #include "Textures/TextureDatabase.h"
 #include "Textures/TextureDatabaseEntry.h"
@@ -262,19 +263,22 @@ void CEntity_Render_hook(CEntityGTA* pEntity)
             (!pNetGame || !pNetGame->GetObjectPool() || !pNetGame->GetObjectPool()->GetObjectFromGtaPtr(pEntity)))
         {
             const uint16_t modelId = static_cast<uint16_t>(pEntity->GetModelId());
-            const CVector& entPos = pEntity->GetPosition();
-            for (const auto& entry : RemoveBuildingData)
+            if (!CCustomModels::IsCustomSlot(modelId))
             {
-                if (entry.usModelIndex == 0xFFFF || modelId == entry.usModelIndex)
+                const CVector& entPos = pEntity->GetPosition();
+                for (const auto& entry : RemoveBuildingData)
                 {
-                    const float dx = entry.vecPos.x - entPos.x;
-                    const float dy = entry.vecPos.y - entPos.y;
-                    const float dz = entry.vecPos.z - entPos.z;
-                    if (dx * dx + dy * dy + dz * dz <= entry.fRange * entry.fRange)
+                    if (entry.usModelIndex == 0xFFFF || modelId == entry.usModelIndex)
                     {
-                        pEntity->m_bUsesCollision = 0;
-                        pEntity->m_bCollisionProcessed = 0;
-                        return;
+                        const float dx = entry.vecPos.x - entPos.x;
+                        const float dy = entry.vecPos.y - entPos.y;
+                        const float dz = entry.vecPos.z - entPos.z;
+                        if (dx * dx + dy * dy + dz * dz <= entry.fRange * entry.fRange)
+                        {
+                            pEntity->m_bUsesCollision = 0;
+                            pEntity->m_bCollisionProcessed = 0;
+                            return;
+                        }
                     }
                 }
             }

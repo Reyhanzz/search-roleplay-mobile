@@ -26,6 +26,8 @@ CObjectPool::~CObjectPool()
 
 bool CObjectPool::New(OBJECTID ObjectID, int iModel, CVector vecPos, CVector vecRot, float fDrawDistance)
 {
+	if (ObjectID >= MAX_OBJECTS) return false;
+
 	if (m_pObjects[ObjectID] != nullptr) {
 		Delete(ObjectID);
 	}
@@ -66,7 +68,7 @@ void CObjectPool::Process()
 
 	for (OBJECTID i = 0; i < MAX_OBJECTS; i++)
 	{
-		if (m_bObjectSlotState[i]) {
+		if (m_bObjectSlotState[i] && m_pObjects[i]) {
 			m_pObjects[i]->Process(fElapsedTime);
 		}
 	}

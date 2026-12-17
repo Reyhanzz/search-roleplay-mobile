@@ -542,7 +542,11 @@ void CPlayerPed::SetModelIndex(uint uiModel)
         auto oldModelId = m_pPed->m_nModelIndex;
 
         if (!CStreaming::TryLoadModel(uiModel))
-            return;
+        {
+            if (uiModel == 0 || !CStreaming::TryLoadModel(0))
+                return;
+            uiModel = 0;
+        }
 
         // CEntity::DeleteRwObject();
         m_pPed->m_nModelIndex = uiModel;

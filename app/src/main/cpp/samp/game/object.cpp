@@ -27,11 +27,16 @@ CObject::CObject(int iModel, CVector vecPos, CVector vecRot, float fDrawDistance
 
     if (CCustomModels::IsCustomSlot(iModel))
     {
-        CCustomModels::EnsureSlotLoaded(iModel);
+        if (!CCustomModels::EnsureSlotLoaded(iModel))
+        {
+            iModel = 18631;
+            if (!CStreaming::IsModelLoaded(iModel))
+                CStreaming::TryLoadModel(iModel);
+        }
     }
     else if (!CStreaming::IsModelLoaded(iModel))
     {
-        CStreaming::RequestModel(iModel, STREAMING_DEFAULT);
+        CStreaming::TryLoadModel(iModel);
     }
 
 	m_AttachedVehicleID = INVALID_VEHICLE_ID;
@@ -351,7 +356,7 @@ void CObject::ApplyMoveSpeed()
 {
 	if (m_pEntity)
 	{
-		float fTimeStep = *(float*)(g_libGTASA + 0x96B504);
+		float fTimeStep = CTimer::ms_fTimeStep;
 
 		RwMatrix mat;
         mat = m_pEntity->GetMatrix().ToRwMatrix();
@@ -418,7 +423,7 @@ void CObject::SetMaterial(int iModel, int iMaterialIndex, char* txdname, char* t
 void CObject::SetMaterialText(int index, char* text, int materialSize, char* fontname, int fontSize, bool bold,
 	uint32_t dwFontColor, uint32_t dwBackColor, int textAlignment)
 {
-	if (index >= 16) return;
+	if (index < 0 || index >= 16) return;
 
 	if (m_MaterialTextTexture[index]) {
         RwTextureDestroy(reinterpret_cast<RwTexture *>(m_MaterialTextTexture[index]));
@@ -436,7 +441,12 @@ void CObject::SetMaterialText(int index, char* text, int materialSize, char* fon
 	}
 
 	m_szMaterialText[index] = new char[2048];
-	strcpy(m_szMaterialText[index], text);
+	if (text) {
+		strncpy(m_szMaterialText[index], text, 2047);
+		m_szMaterialText[index][2047] = '\0';
+	} else {
+		m_szMaterialText[index][0] = '\0';
+	}
 
 	m_iMaterialSize[index] = materialSize;
 	m_iMaterialFontSize[index] = fontSize;
@@ -449,11 +459,12 @@ void CObject::ProcessMaterialText()
 {
 	for (int i = 0; i < 16; i++)
 	{
-		if (m_iMaterialType[i] == MATERIAL_TYPE_TEXT && m_MaterialTextTexture[i] == 0)
+		if (m_iMaterialType[i] == MATERIAL_TYPE_TEXT && m_MaterialTextTexture[i] == 0 && m_szMaterialText[i])
 		{
-			m_iMaterialFontSize[i]*=0.75f;
+			int scaledFontSize = static_cast<int>(m_iMaterialFontSize[i] * 0.75f);
+			if (scaledFontSize < 1) scaledFontSize = 1;
 			m_MaterialTextTexture[i] = reinterpret_cast<uintptr_t>(pMaterialTextGenerator->Generate(
-                    m_szMaterialText[i], m_iMaterialSize[i], m_iMaterialFontSize[i],
+                    m_szMaterialText[i], m_iMaterialSize[i], scaledFontSize,
                     false, m_dwMaterialFontColor[i], m_dwMaterialBackColor[i],
                     m_iMaterialTextAlign[i]));
 			m_bHasMaterialText = true;
@@ -464,6 +475,7 @@ void CObject::ProcessMaterialText()
 // 0.3.7
 void CObject::MoveTo(float fX, float fY, float fZ, float fSpeed, float fRotX, float fRotY, float fRotZ)
 {
+	if (!m_pEntity) return;
 	RwMatrix mat;
     mat = m_pEntity->GetMatrix().ToRwMatrix();
 
@@ -676,6 +688,8 @@ void CObject::RefreshCustomModel(int32_t serverModelId)
             CCustomModels::EnsureSlotLoaded(resolved))
         {
             CVector curPos = m_pEntity ? m_pEntity->GetPosition() : m_vecInitialPos;
+            bool prevCollision = m_pEntity ? (m_pEntity->m_bUsesCollision != 0) : !m_bAttachedToPed;
+            uint8_t prevArea = m_pEntity ? m_pEntity->m_nAreaCode : 0;
             if (m_pEntity && m_dwGTAId)
             {
                 auto oldIdx = m_pEntity->m_nModelIndex;
@@ -693,8 +707,8 @@ void CObject::RefreshCustomModel(int32_t serverModelId)
                 m_iModel = resolved;
                 if (m_pEntity)
                 {
-                    if (m_bAttachedToPed)
-                        m_pEntity->m_bUsesCollision = false;
+                    m_pEntity->m_bUsesCollision = m_bAttachedToPed ? false : prevCollision;
+                    m_pEntity->m_nAreaCode = prevArea;
                     InstantRotate(m_vecRotation.x, m_vecRotation.y, m_vecRotation.z);
                 }
             }

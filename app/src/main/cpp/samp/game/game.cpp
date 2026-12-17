@@ -324,6 +324,16 @@ uint32_t CGame::CreatePickup(int iModel, int iType, float x, float y, float z, i
     if(iModel < 0 || iModel >= TOTAL_DFF_MODEL_IDS || dwModelArray[iModel] == nullptr)
         iModel = 18631; // вопросик
 
+    if (CCustomModels::IsCustomSlot(iModel))
+    {
+        if (!CCustomModels::EnsureSlotLoaded(iModel))
+            iModel = 18631;
+    }
+    else if (!CStreaming::IsModelLoaded(iModel))
+    {
+        CStreaming::TryLoadModel(iModel);
+    }
+
     ScriptCommand(&create_pickup, iModel, iType, x, y, z, &hnd);
 
     int lol = 32 * (uint16_t)hnd;

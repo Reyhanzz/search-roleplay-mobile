@@ -2246,8 +2246,8 @@ void RemoveOccludersInRadius(RwV3d vecPos, float fRadius)
 
 /* =========== TexturedTextDraw ============= */
 
-bool bTextDrawTextureSlotState[200];
-uintptr_t TextDrawTexture[200];
+bool bTextDrawTextureSlotState[512];
+uintptr_t TextDrawTexture[512];
 
 // 0.3.7
 void ResetTextDrawTextures()
@@ -2258,7 +2258,7 @@ void ResetTextDrawTextures()
 // 0.3.7
 int GetFreeTextDrawTextureSlot()
 {
-	for (int i = 0; i < 200; i++)
+	for (int i = 0; i < 512; i++)
 	{
 		if (bTextDrawTextureSlotState[i] == false) {
 			bTextDrawTextureSlotState[i] = true;
@@ -2273,7 +2273,7 @@ void DestroyTextDrawTexture(int index)
 {
 	uintptr_t pTexture;
 
-	if (index >= 0 && index < 200)
+	if (index >= 0 && index < 512)
 	{
 		pTexture = TextDrawTexture[index];
 		bTextDrawTextureSlotState[index] = false;

@@ -23,12 +23,12 @@ public final class SrpConfig {
     public static final String DEFAULT_MODEL_CACHE_MANIFEST_URL =
             "https://raw.githubusercontent.com/Reyhanzz/search-roleplay-launcher/main/cache_manifest.json";
     public static final String DEFAULT_MODEL_CACHE_FALLBACK_MANIFEST_URL =
-            "https://github.com/Reyhanzz/search-roleplay-launcher/releases/download/cache-v1/cache_manifest.json";
+            "https://github.com/Reyhanzz/search-roleplay-launcher/releases/download/cache-v3/cache_manifest.json";
     public static final String DEFAULT_MODEL_CACHE_ZIP_URL =
-            "https://github.com/Reyhanzz/search-roleplay-launcher/releases/download/cache-v1/SearchRP_ModelCache.zip";
+            "https://github.com/Reyhanzz/search-roleplay-launcher/releases/download/cache-v3/SearchRP_ModelCache.zip";
     public static final String DEFAULT_MODEL_CACHE_SHA256 =
-            "cdc7fdada9c703b8dcf697562ca9145091d7da7521ea8e2d85b6cbc79fb3da37";
-    public static final String DEFAULT_MODEL_CACHE_VERSION = "1";
+            "62ecb38e653fc5880d563e259c45f76b2ed71bff6cff3c7c71290168f746951d";
+    public static final String DEFAULT_MODEL_CACHE_VERSION = "3";
 
     public static final String GITHUB_MOBILE_REPO = "Reyhanzz/search-roleplay-mobile";
     public static final String MANIFEST_MOBILE_RAW =

@@ -85,6 +85,7 @@ RwTexture* CSnapShotHelper::CreateObjectSnapShot(int iModel, uint32_t dwColor, C
 
     RwTexture* bufferTexture = RwTextureCreate(raster);
     if (!bufferTexture) {
+        RwRasterDestroy(raster);
         DestroyAtomicOrClump(reinterpret_cast<uintptr_t>(pRwObject));
         return nullptr;
     }
@@ -94,6 +95,7 @@ RwTexture* CSnapShotHelper::CreateObjectSnapShot(int iModel, uint32_t dwColor, C
 
     RwFrame* parent = static_cast<RwFrame*>(pRwObject->parent);
     if (!parent) {
+        RwTextureDestroy(bufferTexture);
         DestroyAtomicOrClump(reinterpret_cast<uintptr_t>(pRwObject));
         return nullptr;
     }
@@ -157,7 +159,10 @@ RwTexture* CSnapShotHelper::CreatePedSnapShot(int iModel, uint32_t dwColor, CVec
     FLog("Ped snapshot: %d", iModel);
 
     CPlayerPed* pPed = new CPlayerPed(208, 0, 0.0f, 0.0f, 0.0f, 0.0f);
-    if (!pPed) return nullptr;
+    if (!pPed || !pPed->m_pPed) {
+        delete pPed;
+        return nullptr;
+    }
 
     float posZ = iModel == 162 ? 50.15f : 50.05f;
     float posY = fZoom * -2.25f;
@@ -177,46 +182,45 @@ RwTexture* CSnapShotHelper::CreatePedSnapShot(int iModel, uint32_t dwColor, CVec
 
     pPed->m_pPed->SetMatrix((CMatrix&)mat);
 
-    CRenderTarget::Begin(256, 256, (RwRGBA*)&dwColor, false);
-
-        RwRaster* raster = RwRasterCreate(256, 256, 32, rwRASTERFORMAT8888 | rwRASTERTYPECAMERATEXTURE);
-        RwTexture* bufferTexture = RwTextureCreate(raster);
-
-        if (!raster) {
-            delete pPed;
-            return nullptr;
-        }
-
-        if(!bufferTexture)
-        {
-            bufferTexture = RwTextureCreate(raster);
-            FLog("ped take the texture");
-        }
-
-        m_camera->frameBuffer = raster;
-        CVisibilityPlugins::SetRenderWareCamera(m_camera);
-        RwCameraClear(m_camera, reinterpret_cast<RwRGBA *>(&dwColor), 3);
-        RwCameraBeginUpdate((RwCamera*)m_camera);
-
-        RpWorldAddLight(Scene.m_pRpWorld, m_light);
-        RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)true);
-        RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)true);
-        RwRenderStateSet(rwRENDERSTATESHADEMODE, (void*)rwSHADEMODEGOURAUD);
-        RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)false);
-        DefinedState();
-
-        pPed->m_pPed->Add();
-        RpAnimBlendClumpUpdateAnimations(pPed->m_pPed->m_pRwClump, 100.0f, 1);
-        RenderEntity(pPed->m_pPed);
-        pPed->m_pPed->Remove();
-
-        RwCameraEndUpdate((RwCamera*)m_camera);
-        RpWorldRemoveLight(Scene.m_pRpWorld, m_light);
-
+    RwRaster* raster = RwRasterCreate(256, 256, 32, rwRASTERFORMAT8888 | rwRASTERTYPECAMERATEXTURE);
+    if (!raster) {
         delete pPed;
-        CStreaming::RemoveModelIfNoRefs(iModel);
+        return nullptr;
+    }
 
-        return bufferTexture;
+    RwTexture* bufferTexture = RwTextureCreate(raster);
+    if (!bufferTexture) {
+        RwRasterDestroy(raster);
+        delete pPed;
+        return nullptr;
+    }
+
+    m_camera->frameBuffer = raster;
+    CVisibilityPlugins::SetRenderWareCamera(m_camera);
+    RwCameraClear(m_camera, reinterpret_cast<RwRGBA *>(&dwColor), 3);
+    RwCameraBeginUpdate((RwCamera*)m_camera);
+
+    RpWorldAddLight(Scene.m_pRpWorld, m_light);
+    RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)true);
+    RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)true);
+    RwRenderStateSet(rwRENDERSTATESHADEMODE, (void*)rwSHADEMODEGOURAUD);
+    RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)false);
+    DefinedState();
+
+    pPed->m_pPed->Add();
+    if (pPed->m_pPed->m_pRwClump) {
+        RpAnimBlendClumpUpdateAnimations(pPed->m_pPed->m_pRwClump, 100.0f, 1);
+    }
+    RenderEntity(pPed->m_pPed);
+    pPed->m_pPed->Remove();
+
+    RwCameraEndUpdate((RwCamera*)m_camera);
+    RpWorldRemoveLight(Scene.m_pRpWorld, m_light);
+
+    delete pPed;
+    CStreaming::RemoveModelIfNoRefs(iModel);
+
+    return bufferTexture;
 }
 
 RwTexture* CSnapShotHelper::CreateVehicleSnapShot(int iModel, uint32_t dwColor, CVector* vecRot, float fZoom, uint32_t dwColor1, uint32_t dwColor2)
@@ -227,12 +231,14 @@ RwTexture* CSnapShotHelper::CreateVehicleSnapShot(int iModel, uint32_t dwColor, 
     CVehicle* pVehicle = new CVehicle(iModel, 0.0f, 0.0f, 50.0f, 0.0f, false, false);
     if (!pVehicle || !pVehicle->m_pVehicle) {
         FLog("Failed to create vehicle");
+        delete pVehicle;
         return nullptr;
     }
 
     pVehicle->m_pVehicle->SetCollisionChecking(false);
 
-    float radius = CModelInfo::GetModelInfo(iModel)->m_pColModel->GetBoundRadius();
+    auto pVehInfo = CModelInfo::GetModelInfo(iModel);
+    float radius = (pVehInfo && pVehInfo->m_pColModel) ? pVehInfo->m_pColModel->GetBoundRadius() : 2.5f;
     float posY = (-1.0f - (radius + radius)) * fZoom;
 
     if (pVehicle->GetVehicleSubtype() == VEHICLE_SUBTYPE_BOAT) {
@@ -257,40 +263,38 @@ RwTexture* CSnapShotHelper::CreateVehicleSnapShot(int iModel, uint32_t dwColor, 
     pVehicle->m_pVehicle->SetMatrix((CMatrix&)mat);
     pVehicle->m_pVehicle->UpdateRW();
 
-        CRenderTarget::Begin(256, 256, (RwRGBA*)&dwColor, false);
-        RwRaster* raster = RwRasterCreate(256, 256, 32, rwRASTERFORMAT8888 | rwRASTERTYPECAMERATEXTURE);
-        RwTexture* bufferTexture = RwTextureCreate(raster);
-
-        if (!raster) {
-            delete pVehicle;
-            return nullptr;
-        }
-
-        if(!bufferTexture)
-        {
-            bufferTexture = RwTextureCreate(raster);
-            FLog("veh take the texture");
-        }
-
-        m_camera->frameBuffer = raster;
-        CVisibilityPlugins::SetRenderWareCamera(m_camera);
-        RwCameraClear(m_camera, reinterpret_cast<RwRGBA *>(&dwColor), 3);
-        RwCameraBeginUpdate((RwCamera*)m_camera);
-
-        RpWorldAddLight(Scene.m_pRpWorld, m_light);
-        RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)true);
-        RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)true);
-        RwRenderStateSet(rwRENDERSTATESHADEMODE, (void*)rwSHADEMODEGOURAUD);
-        RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)false);
-        DefinedState();
-
-        pVehicle->m_pVehicle->Add();
-        RenderEntity(pVehicle->m_pVehicle);
-        pVehicle->m_pVehicle->Remove();
-
-        RwCameraEndUpdate((RwCamera*)m_camera);
-        RpWorldRemoveLight(Scene.m_pRpWorld, m_light);
-
+    RwRaster* raster = RwRasterCreate(256, 256, 32, rwRASTERFORMAT8888 | rwRASTERTYPECAMERATEXTURE);
+    if (!raster) {
         delete pVehicle;
-        return bufferTexture;
+        return nullptr;
+    }
+
+    RwTexture* bufferTexture = RwTextureCreate(raster);
+    if (!bufferTexture) {
+        RwRasterDestroy(raster);
+        delete pVehicle;
+        return nullptr;
+    }
+
+    m_camera->frameBuffer = raster;
+    CVisibilityPlugins::SetRenderWareCamera(m_camera);
+    RwCameraClear(m_camera, reinterpret_cast<RwRGBA *>(&dwColor), 3);
+    RwCameraBeginUpdate((RwCamera*)m_camera);
+
+    RpWorldAddLight(Scene.m_pRpWorld, m_light);
+    RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)true);
+    RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)true);
+    RwRenderStateSet(rwRENDERSTATESHADEMODE, (void*)rwSHADEMODEGOURAUD);
+    RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)false);
+    DefinedState();
+
+    pVehicle->m_pVehicle->Add();
+    RenderEntity(pVehicle->m_pVehicle);
+    pVehicle->m_pVehicle->Remove();
+
+    RwCameraEndUpdate((RwCamera*)m_camera);
+    RpWorldRemoveLight(Scene.m_pRpWorld, m_light);
+
+    delete pVehicle;
+    return bufferTexture;
 }

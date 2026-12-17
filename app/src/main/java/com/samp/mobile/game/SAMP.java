@@ -263,6 +263,7 @@ public class SAMP extends GTASA implements CustomKeyboard.InputListener, HeightP
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(30000);
                 conn.setRequestProperty("User-Agent", "SAMP/0.3");
+                conn.setRequestProperty("Accept-Encoding", "identity");
                 conn.connect();
 
                 int code = conn.getResponseCode();
