@@ -5,7 +5,7 @@
     "version_code": 122,
     "mandatory": true,
     "download_url": "https://github.com/Reyhanzz/search-roleplay-mobile/releases/latest/download/SearchRoleplayMobile.apk",
-    "sha256": "",
+    "sha256": "b48b1b7993f42b2eb114fedd082beabeac31f216b2b8c30283b70723df874d2d",
     "changelog": [
       "Expanded client object pool to 2000 slots (matching open.mp 0.3.DL) so objects with IDs 1000-1999 are no longer dropped",
       "Fixed custom and underground object placement via exact CObject::Teleport instead of put_object_at ground-snap and bounding-box Z shifts",
