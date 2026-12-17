@@ -689,7 +689,7 @@ void CObject::RefreshCustomModel(int32_t serverModelId)
         {
             CVector curPos = m_pEntity ? m_pEntity->GetPosition() : m_vecInitialPos;
             bool prevCollision = m_pEntity ? (m_pEntity->m_bUsesCollision != 0) : !m_bAttachedToPed;
-            uint8_t prevArea = m_pEntity ? m_pEntity->m_nAreaCode : 0;
+            eAreaCodes prevArea = m_pEntity ? m_pEntity->m_nAreaCode : AREA_CODE_NORMAL_WORLD;
             if (m_pEntity && m_dwGTAId)
             {
                 auto oldIdx = m_pEntity->m_nModelIndex;
