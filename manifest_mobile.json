@@ -5,7 +5,7 @@
     "version_code": 121,
     "mandatory": true,
     "download_url": "https://github.com/Reyhanzz/search-roleplay-mobile/releases/latest/download/SearchRoleplayMobile.apk",
-    "sha256": "",
+    "sha256": "2833e891ab91dadfda973f73c194690e106cdea78284a1df16e96d3cc4a24c8d",
     "changelog": [
       "Switched 0.3.DL custom models to on-demand engine loading with bounded LRU TXD cache and non-upscaling texture scaling to eliminate connect OOM crashes and missing textures",
       "Loaded custom DFFs directly via CFileLoader::LoadAtomicFile/LoadClumpFile on slot 0 TXD so unloaded base TXDs no longer abort custom model loading",
