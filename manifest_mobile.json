@@ -22,14 +22,14 @@
     "android_data_url": "https://drive.google.com/file/d/1Ayv5SVww8AS_2PrG9popALZLexgXn9ZJ/view?usp=drive_link",
     "model_cache": {
       "enabled": true,
-      "version": "3",
+      "version": "4",
       "manifest_url": "https://raw.githubusercontent.com/Reyhanzz/search-roleplay-launcher/main/cache_manifest.json",
-      "fallback_manifest_url": "https://github.com/Reyhanzz/search-roleplay-launcher/releases/download/cache-v3/cache_manifest.json",
-      "zip_url": "https://github.com/Reyhanzz/search-roleplay-launcher/releases/download/cache-v3/SearchRP_ModelCache.zip",
-      "zip_sha256": "62ecb38e653fc5880d563e259c45f76b2ed71bff6cff3c7c71290168f746951d",
-      "zip_size": 105640981,
-      "file_count": 400,
-      "total_bytes": 416424875
+      "fallback_manifest_url": "https://github.com/Reyhanzz/search-roleplay-launcher/releases/download/cache-v4/cache_manifest.json",
+      "zip_url": "https://github.com/Reyhanzz/search-roleplay-launcher/releases/download/cache-v4/SearchRP_ModelCache.zip",
+      "zip_sha256": "e2d6121df0ab642739fc8138b0e663cd1afaf632cd4b6714fb6d5cdc085a09d6",
+      "zip_size": 102885008,
+      "file_count": 390,
+      "total_bytes": 409446968
     },
     "announcement": {
       "enabled": false,
