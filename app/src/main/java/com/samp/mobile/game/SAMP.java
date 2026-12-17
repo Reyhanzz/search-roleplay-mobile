@@ -97,7 +97,7 @@ public class SAMP extends GTASA implements CustomKeyboard.InputListener, HeightP
 
     public void exitGame(){
         finishAndRemoveTask();
-        System.exit(0);
+        android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     public void showDialog(int dialogId, int dialogTypeId, byte[] bArr, byte[] bArr2, byte[] bArr3, byte[] bArr4) {

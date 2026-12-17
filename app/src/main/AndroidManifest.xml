@@ -54,7 +54,7 @@
         <activity
             android:name="com.samp.mobile.launcher.searchrp.SearchRpLauncherActivity"
             android:exported="true"
-            android:launchMode="singleTask"
+            android:launchMode="singleTop"
             android:screenOrientation="portrait"
             android:theme="@style/Theme.SearchRP.Noir"
             android:windowSoftInputMode="adjustResize">
@@ -66,9 +66,10 @@
 
         <activity
             android:name="com.samp.mobile.game.SAMP"
-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|uiMode"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode"
             android:exported="true"
-            android:launchMode="singleTask"
+            android:launchMode="singleTop"
+            android:resizeableActivity="false"
             android:screenOrientation="landscape"
             android:theme="@style/Theme.AppCompat.NoActionBar"
             android:windowSoftInputMode="adjustPan" />

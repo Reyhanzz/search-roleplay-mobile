@@ -1,17 +1,16 @@
 {
   "schema_version": 1,
   "apk": {
-    "version": "1.0.22",
-    "version_code": 122,
+    "version": "1.0.23",
+    "version_code": 123,
     "mandatory": true,
     "download_url": "https://github.com/Reyhanzz/search-roleplay-mobile/releases/latest/download/SearchRoleplayMobile.apk",
-    "sha256": "b48b1b7993f42b2eb114fedd082beabeac31f216b2b8c30283b70723df874d2d",
+    "sha256": "",
     "changelog": [
-      "Expanded client object pool to 2000 slots (matching open.mp 0.3.DL) so objects with IDs 1000-1999 are no longer dropped",
-      "Fixed custom and underground object placement via exact CObject::Teleport instead of put_object_at ground-snap and bounding-box Z shifts",
-      "Set custom objects to universal interior area code 13 and applied server draw distance (450m minimum for custom slots) so interior and distant mappings stay visible",
-      "Implemented object NoCameraCol (CreateObject + RPC 169), material color modulation (rpGEOMETRYMODULATEMATERIALCOLOR), none-texture clearing, bold/centered MaterialText with fixed RGBA clear color, and player-attached object tinting",
-      "Fixed ObjectEditor exit crash, player-object edit flag, RPC CancelEdit (28), AttachCameraToObject, AttachObjectToPlayer null safety, and updated fallback cache defaults to cache-v4"
+      "Fixed SIGABRT crash in NVEventGetNextEvent (pthread_cond_wait / destroyed mutex) caused by libGTASA cleanup() and Activity recreation on Android 9+",
+      "Expanded SAMP Activity configChanges and switched launchMode to singleTop so switching apps or tapping the launcher icon resumes gameplay instead of destroying the game Activity",
+      "Fixed variadic float format bug in PlayerTabList layout logging",
+      "Includes all v1.0.22 0.3.DL PC parity fixes (2000 object pool, exact CObject::Teleport placement, interior area code 13, NoCameraCol, material modulation, MaterialText, ObjectEditor)"
     ]
   },
   "remote_config": {

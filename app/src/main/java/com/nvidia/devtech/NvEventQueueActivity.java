@@ -524,14 +524,15 @@ public abstract class NvEventQueueActivity extends AppCompatActivity implements 
      */
     @Override
     public void onDestroy() {
-//        if (this.supportPauseResume) {
-//            quitAndWait();
-//            finish();
-//        }
-        finishAndRemoveTask();
+        boolean finishing = isFinishing();
+        if (finishing) {
+            finishAndRemoveTask();
+        }
         super.onDestroy();
         systemCleanup();
-        //systemCleanup();
+        if (finishing) {
+            android.os.Process.killProcess(android.os.Process.myPid());
+        }
     }
 
     /**
@@ -1160,11 +1161,13 @@ public abstract class NvEventQueueActivity extends AppCompatActivity implements 
      */
     protected void systemCleanup()
     {
-        if (ranInit)
-            cleanup();
-        cleanupEGL();
-
-        //postCleanup();
+        // Do not call native libGTASA.so cleanup(): it calls pthread_mutex_destroy before
+        // pthread_cond_broadcast while NVEventGetNextEvent is blocked in pthread_cond_wait,
+        // triggering Bionic's HandleUsingDestroyedMutex SIGABRT on Android 9+ (targetSdk >= 28).
+        try {
+            cleanupEGL();
+        } catch (Throwable ignored) {
+        }
     }
 
     public byte[] getClipboardText()
