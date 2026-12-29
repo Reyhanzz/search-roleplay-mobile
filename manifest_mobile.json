@@ -5,7 +5,7 @@
     "version_code": 125,
     "mandatory": true,
     "download_url": "https://github.com/Reyhanzz/search-roleplay-mobile/releases/latest/download/SearchRoleplayMobile.apk",
-    "sha256": "",
+    "sha256": "f68fda0f991ed9697ca2f8cc15ec283edfd7d9c1c33b4c406b902ffe786dd178",
     "changelog": [
       "Fixed SIGSEGV crash in CCustomRoadsignMgr::RenderRoadsignAtomic (fault address 0x4) during entity/road rendering by adding null safety guard on RpAtomic and geometry pointers",
       "Includes all prior v1.0.24 actor pool processing, big-model streaming unblock, and PC parity fixes"
