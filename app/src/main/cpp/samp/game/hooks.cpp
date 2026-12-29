@@ -352,6 +352,14 @@ bool CCamera__CameraColDetAndReact_hook(void* thiz, CVector* vecFrom, CVector* v
 	return result;
 }
 
+void (*CCustomRoadsignMgr__RenderRoadsignAtomic)(RpAtomic* atomic, const CVector& pos);
+void CCustomRoadsignMgr__RenderRoadsignAtomic_hook(RpAtomic* atomic, const CVector& pos)
+{
+	if (!atomic || !atomic->geometry || atomic->object.object.type != 1)
+		return;
+	CCustomRoadsignMgr__RenderRoadsignAtomic(atomic, pos);
+}
+
 /*((void (*)(void))(g_libGTASA + 0x5D1F48 + 1))();
 				CObject_Render(thiz);
 				// ActivateDirectional
@@ -2033,6 +2041,7 @@ void InstallHooks()
     CHook::InlineHook("_ZN16CTaskSimpleGetUp10ProcessPedEP4CPed", &CTaskSimpleGetUp__ProcessPed_hook, &CTaskSimpleGetUp__ProcessPed); // CTaskSimpleGetUp::ProcessPed
     CHook::InlineHook("_ZN7CObject6RenderEv", &CObject_Render_hook, & CObject_Render);
     CHook::InlineHook("_ZN7CCamera20CameraColDetAndReactEP7CVectorS1_", &CCamera__CameraColDetAndReact_hook, &CCamera__CameraColDetAndReact);
+    CHook::InlineHook("_ZN18CCustomRoadsignMgr20RenderRoadsignAtomicEP8RpAtomicRK7CVector", &CCustomRoadsignMgr__RenderRoadsignAtomic_hook, &CCustomRoadsignMgr__RenderRoadsignAtomic);
 
     CHook::Redirect("_Z19PlayerIsEnteringCarv", &PlayerIsEnteringCar);
     if(*(uint8_t *)(g_libGTASA + (VER_x32 ? 0x6B8B9C:0x896135)))

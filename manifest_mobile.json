@@ -1,15 +1,14 @@
 {
   "schema_version": 1,
   "apk": {
-    "version": "1.0.24",
-    "version_code": 124,
+    "version": "1.0.25",
+    "version_code": 125,
     "mandatory": true,
     "download_url": "https://github.com/Reyhanzz/search-roleplay-mobile/releases/latest/download/SearchRoleplayMobile.apk",
-    "sha256": "4b974c9491810a6f144ac7f48b26c40ebb2772d8d073a853cb8943eeee536e90",
+    "sha256": "",
     "changelog": [
-      "Added CActorPool::Process() and CActor::Process() ticking in CNetGame::ProcessPools() so spawn mugshots, class selection characters, and RPC_ShowActor peds animate and rotate correctly instead of freezing/staying idle",
-      "Force-cleared stuck CStreaming::ms_bLoadingBigModel flag during custom object engine loading so 0.3.DL/0.3.7 objects never fail or get permanently blocked when falling back to ConvertBufferToObject",
-      "Includes all prior v1.0.23 stability, lifecycle, and PC parity fixes"
+      "Fixed SIGSEGV crash in CCustomRoadsignMgr::RenderRoadsignAtomic (fault address 0x4) during entity/road rendering by adding null safety guard on RpAtomic and geometry pointers",
+      "Includes all prior v1.0.24 actor pool processing, big-model streaming unblock, and PC parity fixes"
     ]
   },
   "remote_config": {
