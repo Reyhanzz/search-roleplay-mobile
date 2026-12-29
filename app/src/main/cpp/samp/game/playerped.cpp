@@ -2371,11 +2371,6 @@ void CPlayerPed::ProcessAttach()
             RwMatrix outMat;
             memcpy(&outMat, &hierarchy->pMatrixArray[iID], sizeof(RwMatrix));
 
-            CVector vecOut;
-            ProjectMatrix(&vecOut, (CMatrix*)&outMat, &attach.vecOffset);
-
-            outMat.pos = vecOut;
-
             CVector axis { 1.0f, 0.0f, 0.0f };
             if (attach.vecRotation.x != 0.0f)
             {
@@ -2391,6 +2386,11 @@ void CPlayerPed::ProcessAttach()
             {
                 RwMatrixRotate(&outMat, &axis, attach.vecRotation.z);
             }
+
+            CVector vecOut;
+            ProjectMatrix(&vecOut, (CMatrix*)&outMat, &attach.vecOffset);
+
+            outMat.pos = vecOut;
 
             RwMatrixScale(&outMat, &attach.vecScale);
 

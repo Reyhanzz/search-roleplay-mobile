@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
   "apk": {
-    "version": "1.0.26",
-    "version_code": 126,
+    "version": "1.0.27",
+    "version_code": 127,
     "mandatory": true,
     "download_url": "https://github.com/Reyhanzz/search-roleplay-mobile/releases/latest/download/SearchRoleplayMobile.apk",
-    "sha256": "64934860fec6bb0bb36c719d8f85bf90d95cfed1496efc5d810ad6e76b7dd2b1",
+    "sha256": "",
     "changelog": [
-      "Fixed SIGBUS alignment fault crash (fault address 0x35 / PC 0x4DD9E8) by removing unsafe float write that corrupted ARM32 instruction stream inside CTaskSimpleUseGun::SetMoveAnim",
-      "Includes all prior v1.0.25 roadsign atomic null-safety hook, actor pool processing, big-model unblock, and PC parity fixes"
+      "Fixed player attached object transformation matrix order in CPlayerPed::ProcessAttach() (applying local bone rotation before offsetting via ProjectMatrix) so attached objects (hats, boomboxes, accessories) attach to correct bone coordinates without floating or offset skewing",
+      "Includes all prior v1.0.26 roadsign crash fix, actor pool processing, big-model unblock, and PC parity fixes"
     ]
   },
   "remote_config": {
