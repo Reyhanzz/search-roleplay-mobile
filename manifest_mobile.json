@@ -5,7 +5,7 @@
     "version_code": 126,
     "mandatory": true,
     "download_url": "https://github.com/Reyhanzz/search-roleplay-mobile/releases/latest/download/SearchRoleplayMobile.apk",
-    "sha256": "",
+    "sha256": "64934860fec6bb0bb36c719d8f85bf90d95cfed1496efc5d810ad6e76b7dd2b1",
     "changelog": [
       "Fixed SIGBUS alignment fault crash (fault address 0x35 / PC 0x4DD9E8) by removing unsafe float write that corrupted ARM32 instruction stream inside CTaskSimpleUseGun::SetMoveAnim",
       "Includes all prior v1.0.25 roadsign atomic null-safety hook, actor pool processing, big-model unblock, and PC parity fixes"
