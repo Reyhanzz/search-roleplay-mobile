@@ -14,6 +14,7 @@ public:
 	void SetFacingAngle(float fAngle);
     void ForceTargetRotation(float fRotation);
 	bool RefreshCustomModel(int32_t serverModelId);
+	void Process();
 
 public:
 	CPedGTA* m_pPed;

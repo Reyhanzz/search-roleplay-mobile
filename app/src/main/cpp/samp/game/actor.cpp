@@ -164,3 +164,15 @@ bool CActor::RefreshCustomModel(int32_t serverModelId)
 	ScriptCommand(&set_actor_can_be_decapitated, m_dwGTAId, 0);
 	return true;
 }
+
+void CActor::Process()
+{
+	if (!m_pPed) return;
+	CPedGTA* pGtaPed = GamePool_Ped_GetAt(m_dwGTAId);
+	if (!pGtaPed) {
+		m_pPed = nullptr;
+		return;
+	}
+	m_pPed = pGtaPed;
+	ForceTargetRotation(m_fInitialAngle);
+}

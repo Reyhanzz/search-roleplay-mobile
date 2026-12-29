@@ -21,6 +21,7 @@ public:
 	void New(NEW_ACTOR* pNewActor);
 	void Delete(PLAYERID ActorID);
 	void RefreshCustomModel(int32_t serverModelId);
+	void Process();
 
 	CActor* GetAt(PLAYERID ActorID) {
 		if (ActorID < MAX_ACTORS && m_bActorSlotState[ActorID]) {

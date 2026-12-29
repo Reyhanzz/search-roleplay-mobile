@@ -1,16 +1,15 @@
 {
   "schema_version": 1,
   "apk": {
-    "version": "1.0.23",
-    "version_code": 123,
+    "version": "1.0.24",
+    "version_code": 124,
     "mandatory": true,
     "download_url": "https://github.com/Reyhanzz/search-roleplay-mobile/releases/latest/download/SearchRoleplayMobile.apk",
-    "sha256": "0060138a9ade9df0682c1c17cf8df95016991245972ed955b3772964235c56e4",
+    "sha256": "",
     "changelog": [
-      "Fixed SIGABRT crash in NVEventGetNextEvent (pthread_cond_wait / destroyed mutex) caused by libGTASA cleanup() and Activity recreation on Android 9+",
-      "Expanded SAMP Activity configChanges and switched launchMode to singleTop so switching apps or tapping the launcher icon resumes gameplay instead of destroying the game Activity",
-      "Fixed variadic float format bug in PlayerTabList layout logging",
-      "Includes all v1.0.22 0.3.DL PC parity fixes (2000 object pool, exact CObject::Teleport placement, interior area code 13, NoCameraCol, material modulation, MaterialText, ObjectEditor)"
+      "Added CActorPool::Process() and CActor::Process() ticking in CNetGame::ProcessPools() so spawn mugshots, class selection characters, and RPC_ShowActor peds animate and rotate correctly instead of freezing/staying idle",
+      "Force-cleared stuck CStreaming::ms_bLoadingBigModel flag during custom object engine loading so 0.3.DL/0.3.7 objects never fail or get permanently blocked when falling back to ConvertBufferToObject",
+      "Includes all prior v1.0.23 stability, lifecycle, and PC parity fixes"
     ]
   },
   "remote_config": {

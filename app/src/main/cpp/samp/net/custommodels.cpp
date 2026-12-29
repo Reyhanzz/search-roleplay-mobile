@@ -2232,7 +2232,9 @@ bool LoadCustomModelIntoEngine(CustomModelEntry& entry, bool refreshWorld)
 
     // Only need to wait on big-model streaming when falling back to ConvertBufferToObject
     if (!loader.available && CStreaming::ms_bLoadingBigModel)
-        return false;
+    {
+        CStreaming::ms_bLoadingBigModel = false;
+    }
 
     auto dffIt = s_files.find(FileKey{ CCustomModels::FILE_TYPE_DFF, entry.dffCrc });
     if (dffIt == s_files.end() || dffIt->second.state != FileState::Ready)

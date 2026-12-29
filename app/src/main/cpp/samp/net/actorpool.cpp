@@ -75,3 +75,15 @@ void CActorPool::RefreshCustomModel(int32_t serverModelId)
 		}
 	}
 }
+
+void CActorPool::Process()
+{
+	for (PLAYERID i = 0; i < MAX_ACTORS; i++)
+	{
+		if (m_bActorSlotState[i] && m_pActors[i])
+		{
+			m_pActors[i]->Process();
+			m_pGtaPed[i] = m_pActors[i]->m_pPed;
+		}
+	}
+}

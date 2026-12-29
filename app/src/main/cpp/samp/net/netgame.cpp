@@ -480,6 +480,10 @@ void CNetGame::ProcessPools()
 	if (GetPickupPool()) {
 		GetPickupPool()->Process();
 	}
+
+	if (GetActorPool()) {
+		GetActorPool()->Process();
+	}
 }	
 // 0.3.7
 void CNetGame::ProcessLoadingScreen()
