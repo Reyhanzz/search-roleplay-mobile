@@ -11,7 +11,11 @@
       "Includes all prior v1.0.26 roadsign crash fix, actor pool processing, big-model unblock, and PC parity fixes"
     ]
   },
-  "remote_config": {
+    "client_config": {
+      "version_code": 128,
+      "url_launcher": "https://github.com/Reyhanzz/search-roleplay-mobile/releases/latest/download/SearchRoleplayMobile.apk",
+      "url_cache_files": "https://raw.githubusercontent.com/Reyhanzz/search-roleplay-launcher/main/cache_manifest.json"
+    },
     "server_ip": "104.234.180.159",
     "server_port": 7777,
     "discord_url": "https://discord.gg/f8HzxbHXDs",
