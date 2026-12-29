@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "apk": {
-    "version": "1.0.27",
-    "version_code": 127,
+    "version": "1.0.28",
+    "version_code": 128,
     "mandatory": true,
     "download_url": "https://github.com/Reyhanzz/search-roleplay-mobile/releases/latest/download/SearchRoleplayMobile.apk",
     "sha256": "206c71315f39788e404b9ea59a6e59d2df8ec4be8be96f2e7ec07f511d5a4c78",
