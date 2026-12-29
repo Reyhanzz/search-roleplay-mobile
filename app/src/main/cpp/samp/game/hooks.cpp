@@ -2081,8 +2081,7 @@ void InstallHooks()
 
     //CHook::InlineHook("_ZN26CAEGlobalWeaponAudioEntity21ServiceAmbientGunFireEv", &TaskEnterVehicleHook, &TaskEnterVehicle);
 #if VER_x32
-    CHook::UnFuck(g_libGTASA + 0x4DD9E8);
-    *(float*)(g_libGTASA + 0x4DD9E8) = 0.015f;
+    // Removed unsafe float write at 0x4DD9E8 that corrupted ARM32 instruction bytes and caused SIGBUS.
 #else
     CHook::Write(g_libGTASA + 0x5DF790, 0x90000AA9);
     CHook::Write(g_libGTASA + 0x5DF794, 0xBD48D521);

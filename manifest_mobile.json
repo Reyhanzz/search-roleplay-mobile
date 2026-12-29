@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
   "apk": {
-    "version": "1.0.25",
-    "version_code": 125,
+    "version": "1.0.26",
+    "version_code": 126,
     "mandatory": true,
     "download_url": "https://github.com/Reyhanzz/search-roleplay-mobile/releases/latest/download/SearchRoleplayMobile.apk",
-    "sha256": "f68fda0f991ed9697ca2f8cc15ec283edfd7d9c1c33b4c406b902ffe786dd178",
+    "sha256": "",
     "changelog": [
-      "Fixed SIGSEGV crash in CCustomRoadsignMgr::RenderRoadsignAtomic (fault address 0x4) during entity/road rendering by adding null safety guard on RpAtomic and geometry pointers",
-      "Includes all prior v1.0.24 actor pool processing, big-model streaming unblock, and PC parity fixes"
+      "Fixed SIGBUS alignment fault crash (fault address 0x35 / PC 0x4DD9E8) by removing unsafe float write that corrupted ARM32 instruction stream inside CTaskSimpleUseGun::SetMoveAnim",
+      "Includes all prior v1.0.25 roadsign atomic null-safety hook, actor pool processing, big-model unblock, and PC parity fixes"
     ]
   },
   "remote_config": {
