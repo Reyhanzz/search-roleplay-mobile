@@ -5,7 +5,7 @@
     "version_code": 127,
     "mandatory": true,
     "download_url": "https://github.com/Reyhanzz/search-roleplay-mobile/releases/latest/download/SearchRoleplayMobile.apk",
-    "sha256": "",
+    "sha256": "206c71315f39788e404b9ea59a6e59d2df8ec4be8be96f2e7ec07f511d5a4c78",
     "changelog": [
       "Fixed player attached object transformation matrix order in CPlayerPed::ProcessAttach() (applying local bone rotation before offsetting via ProjectMatrix) so attached objects (hats, boomboxes, accessories) attach to correct bone coordinates without floating or offset skewing",
       "Includes all prior v1.0.26 roadsign crash fix, actor pool processing, big-model unblock, and PC parity fixes"
