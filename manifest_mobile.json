@@ -5,7 +5,7 @@
     "version_code": 124,
     "mandatory": true,
     "download_url": "https://github.com/Reyhanzz/search-roleplay-mobile/releases/latest/download/SearchRoleplayMobile.apk",
-    "sha256": "",
+    "sha256": "4b974c9491810a6f144ac7f48b26c40ebb2772d8d073a853cb8943eeee536e90",
     "changelog": [
       "Added CActorPool::Process() and CActor::Process() ticking in CNetGame::ProcessPools() so spawn mugshots, class selection characters, and RPC_ShowActor peds animate and rotate correctly instead of freezing/staying idle",
       "Force-cleared stuck CStreaming::ms_bLoadingBigModel flag during custom object engine loading so 0.3.DL/0.3.7 objects never fail or get permanently blocked when falling back to ConvertBufferToObject",
